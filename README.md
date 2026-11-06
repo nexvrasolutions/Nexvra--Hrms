@@ -145,5 +145,6 @@ See [docs/testing.md](docs/testing.md).
 | [api.md](docs/api.md) | Every endpoint with its permission |
 | [setup.md](docs/setup.md) | Installation and first-time configuration |
 | [deployment.md](docs/deployment.md) | Production server, domain, HTTPS, environment, services, SMTP, logs, checklist |
+| [deployment-vercel.md](docs/deployment-vercel.md) | Split hosting: Vercel frontend + separate backend server (Oracle Cloud / any Ubuntu), data migration, cutover checklist |
 | [backup.md](docs/backup.md) | Automatic verified backups, retention, off-site copies, restore |
 | [testing.md](docs/testing.md) | Test suites and how to run them |

@@ -1,0 +1,52 @@
+# nginx site for an API-only Nexvra HRMS backend (frontend hosted separately, e.g. on Vercel).
+# Replace api.example.com with the backend's domain (deploy/ubuntu/setup-backend.sh does this):
+#   sed "s/api.example.com/<backend-domain>/g" nexvra-hrms-api.conf.template > /etc/nginx/sites-available/nexvra-hrms-api
+# The full-stack variant (frontend + backend on one server) is nexvra-hrms.conf.template.
+
+# HTTP -> HTTPS (and the ACME challenge for certificate issue/renewal)
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name api.example.com;
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://api.example.com$request_uri; }
+}
+
+server {
+    # default_server: the Vercel edge (upload rewrites) and the Vercel function both reach this
+    # block whatever Host they send; Django always sees the backend domain (Host pinned below).
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    http2 on;
+    server_name api.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+
+    server_tokens off;
+    client_max_body_size 55m;   # up to 5 message files x 10 MB + form data
+
+    # Private media is NEVER served by nginx; files go through authorised API views only.
+    location /private_media/ { return 404; }
+    location /static/        { return 404; }   # the admin is off in production; nothing static here
+
+    # Everything else is Django: /api/* and the root redirect to the frontend.
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host api.example.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 120s;
+        proxy_request_buffering off;  # stream uploads
+    }
+}

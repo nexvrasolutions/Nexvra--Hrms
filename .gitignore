@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+cookies.txt
+headers.txt
 *.pem
 *.key
 *.p12
