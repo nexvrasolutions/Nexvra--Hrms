@@ -2,4 +2,5 @@
 pytest>=8.3
 pytest-django>=4.11
 pytest-cov>=6.0
-ruff>=0.11
+# 0.13+ : UP038 was removed in 0.13; older versions flag two pre-existing isinstance tuples.
+ruff>=0.13

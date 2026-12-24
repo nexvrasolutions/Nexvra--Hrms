@@ -15,6 +15,10 @@ class Notification(models.Model):
         TASK_RESPONSE = "TASK_RESPONSE", "Task response"
         TASK_COMPLETED = "TASK_COMPLETED", "Task completed"
         TASK_CANCELLED = "TASK_CANCELLED", "Task cancelled"
+        TASK_REQUEST_CREATED = "TASK_REQUEST_CREATED", "Task request needs approval"
+        TASK_REQUEST_APPROVED = "TASK_REQUEST_APPROVED", "Task request approved"
+        TASK_REQUEST_REJECTED = "TASK_REQUEST_REJECTED", "Task request rejected"
+        TASK_REQUEST_CANCELLED = "TASK_REQUEST_CANCELLED", "Task request withdrawn"
         MESSAGE_RECEIVED = "MESSAGE_RECEIVED", "Message received"
         GROUP_MESSAGE_RECEIVED = "GROUP_MESSAGE_RECEIVED", "Group message received"
         GROUP_ADDED = "GROUP_ADDED", "Added to a group"
@@ -110,3 +114,48 @@ class SmsMessage(models.Model):
 
     def __str__(self):
         return f"{self.purpose} {self.phone[-4:] if self.phone else ''} {self.status}"
+
+
+class PushSubscription(models.Model):
+    """A browser push endpoint for one user device (Web Push, VAPID).
+
+    `endpoint`, `p256dh` and `auth` are capabilities: whoever holds them can deliver a message
+    to that device, so they are never returned by the API and never logged.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_subscriptions")
+    endpoint = models.URLField(max_length=600, unique=True)
+    p256dh = models.CharField(max_length=200)
+    auth = models.CharField(max_length=100)
+    user_agent = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+    last_failure_at = models.DateTimeField(null=True, blank=True)
+    failure_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["user"])]
+
+    def __str__(self):
+        return f"Push subscription for user {self.user_id}"
+
+
+class NotificationPreference(models.Model):
+    """Per-user push settings. Muting never hides anything in the app: notifications are still
+    created and still counted, they just do not reach the device as a push message."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notification_preference"
+    )
+    push_enabled = models.BooleanField(default=True)
+    muted_types = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Notification preferences for user {self.user_id}"
+
+    @classmethod
+    def for_user(cls, user):
+        preference, _ = cls.objects.get_or_create(user=user)
+        return preference

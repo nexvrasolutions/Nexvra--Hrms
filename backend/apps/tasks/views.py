@@ -3,19 +3,23 @@ from django.db.models import Q
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from apps.core.permissions import HasPermission, scope_queryset
 from apps.employees.serializers import employee_ref
 from apps.organization.models import CompanySettings
 
-from . import rules, services
-from .models import Task
+from . import peer_requests, rules, services
+from .models import Task, TaskAssignmentRequest
 from .serializers import (
     TaskCancelSerializer,
     TaskCompleteSerializer,
     TaskCreateSerializer,
     TaskDetailSerializer,
     TaskMessageSerializer,
+    TaskRequestCreateSerializer,
+    TaskRequestDecisionSerializer,
+    TaskRequestSerializer,
     TaskSerializer,
     TaskUpdateSerializer,
 )
@@ -158,3 +162,74 @@ class TaskViewSet(
                 },
             }
         )
+
+
+class TaskRequestViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Employee-to-employee task requests.
+
+    A request is not a task: until the target colleague's manager approves it, nothing is
+    assigned and nothing can block a check-out. See apps/tasks/peer_requests.py for the rules.
+    """
+
+    permission_classes = [HasPermission]
+    required_permissions = {
+        "list": ("tasks.assign_peer", "tasks.approve_team", "tasks.manage", "tasks.view_all"),
+        "retrieve": ("tasks.assign_peer", "tasks.approve_team", "tasks.manage", "tasks.view_all"),
+        "create": ("tasks.assign_peer",),
+        "approve": ("tasks.approve_team", "tasks.manage"),
+        "reject": ("tasks.approve_team", "tasks.manage"),
+        "cancel": ("tasks.assign_peer",),
+    }
+    serializer_class = TaskRequestSerializer
+    filterset_fields = ["status", "priority", "requested_for"]
+    ordering_fields = ["created_at", "due_date", "status"]
+
+    def get_throttles(self):
+        if getattr(self, "action", None) == "create":
+            self.throttle_scope = "task_request"
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
+
+    def get_queryset(self):
+        queryset = peer_requests.visible_to(self.request.user)
+        role = self.request.query_params.get("role")
+        if role == "made":
+            queryset = queryset.filter(requested_by=self.request.user)
+        elif role == "to_approve":
+            # Exactly the requests this user is expected to decide (see peer_requests.can_decide).
+            deciding = Q(requested_for__manager__user=self.request.user)
+            if self.request.user.has_permission("tasks.manage"):
+                deciding |= Q(requested_for__manager__isnull=True)
+            queryset = queryset.filter(status=TaskAssignmentRequest.Status.PENDING).filter(deciding)
+        return queryset
+
+    def _detail(self, request_obj, **kwargs):
+        request_obj = self.get_queryset().get(pk=request_obj.pk)
+        return Response(TaskRequestSerializer(request_obj, context=self.get_serializer_context()).data, **kwargs)
+
+    def create(self, request, *args, **kwargs):
+        ser = TaskRequestCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        return self._detail(peer_requests.create(request, ser.validated_data), status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        request_obj = self.get_object()
+        return self._detail(peer_requests.approve(request, request_obj, request.data.get("note", "")))
+
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        request_obj = self.get_object()
+        ser = TaskRequestDecisionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        return self._detail(peer_requests.reject(request, request_obj, ser.validated_data["reason"]))
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        request_obj = self.get_object()
+        return self._detail(peer_requests.cancel(request, request_obj))

@@ -77,6 +77,29 @@ sudo -u nexvra npm ci && sudo -u nexvra npm run build
 
 The first Super Admin is created with `manage.py createsuperuser`. Do **not** run `seed_demo` in production; it refuses to run there anyway.
 
+## Browser push (optional)
+
+Browser push is off unless three VAPID values are set in `/etc/nexvra-hrms/backend.env`. Without them everything else keeps working: in-app notifications, desktop alerts while the tab is open, and the installable app.
+
+```bash
+cd /opt/nexvra-hrms/backend
+.venv/bin/python scripts/vapid_keys.py    # prints the three lines below
+```
+
+Add them to the env file, then `sudo systemctl restart nexvra-hrms-backend`:
+
+```
+VAPID_PUBLIC_KEY=<printed>
+VAPID_PRIVATE_KEY=<printed, one line with \n escapes>
+VAPID_SUBJECT=mailto:hr@your-company.com
+```
+
+- The **public** key is served to the browser by `GET /api/notifications/push/`. The **private** key never leaves the server — never commit it, never put it in the frontend.
+- The private key is accepted either as a real multi-line PEM or pasted on one line with literal `\n` escapes (systemd env files cannot hold newlines); the backend converts the escapes before use.
+- Changing the keys invalidates existing subscriptions; users turn notifications on again.
+- Push needs **HTTPS** (or `localhost` in development). On iPhone/iPad the app must first be added to the Home Screen (iOS 16.4+).
+- Allow outbound HTTPS to `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com` and `web.push.apple.com`. The backend sends nowhere else (the endpoint allowlist is enforced server-side).
+
 ## 5. HTTPS and nginx
 
 ```bash

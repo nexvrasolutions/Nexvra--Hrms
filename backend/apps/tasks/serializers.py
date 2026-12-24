@@ -4,14 +4,26 @@ from apps.accounts.usernames import USERNAME_MAX_LENGTH
 from apps.employees.serializers import employee_ref
 from apps.organization.models import CompanySettings
 
-from . import rules
-from .models import Task, TaskResponse
+from . import peer_requests, rules
+from .models import Task, TaskAssignmentRequest, TaskResponse
 
 
 def _today(context):
     if "_today" not in context:
         context["_today"] = CompanySettings.get_solo().now()
     return context["_today"]
+
+
+def validate_task_dates(attrs):
+    """Deadline rules shared by HR task creation and peer task requests."""
+    start_date = attrs.get("start_date")
+    due_date = attrs.get("due_date")
+    now = CompanySettings.get_solo().now()
+    if due_date is not None and due_date < now:
+        raise serializers.ValidationError({"due_date": ["The deadline cannot be in the past."]})
+    if start_date is not None and due_date is not None and due_date < start_date:
+        raise serializers.ValidationError({"due_date": ["The deadline must be after the start date."]})
+    return attrs
 
 
 def user_ref(user):
@@ -139,14 +151,7 @@ class TaskCreateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        start_date = attrs.get("start_date")
-        due_date = attrs.get("due_date")
-        now = CompanySettings.get_solo().now()
-        if due_date is not None and due_date < now:
-            raise serializers.ValidationError({"due_date": ["The deadline cannot be in the past."]})
-        if start_date is not None and due_date is not None and due_date < start_date:
-            raise serializers.ValidationError({"due_date": ["The deadline must be after the start date."]})
-        return attrs
+        return validate_task_dates(attrs)
 
 
 class TaskUpdateSerializer(serializers.Serializer):
@@ -185,3 +190,108 @@ class TaskCompleteSerializer(serializers.Serializer):
 
 class TaskCancelSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+
+class TaskRequestSerializer(serializers.ModelSerializer):
+    """A peer task request as the UI sees it, including what the caller may do with it."""
+
+    requested_by = serializers.SerializerMethodField()
+    requested_for = serializers.SerializerMethodField()
+    approver = serializers.SerializerMethodField()
+    decided_by = serializers.SerializerMethodField()
+    task_id = serializers.SerializerMethodField()
+    is_requester = serializers.SerializerMethodField()
+    can_decide = serializers.SerializerMethodField()
+    can_cancel = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TaskAssignmentRequest
+        fields = [
+            "id",
+            "status",
+            "title",
+            "description",
+            "priority",
+            "start_date",
+            "due_date",
+            "requires_response",
+            "requested_by",
+            "requested_for",
+            "approver",
+            "decided_by",
+            "decided_at",
+            "decision_note",
+            "task_id",
+            "is_requester",
+            "can_decide",
+            "can_cancel",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def _user(self):
+        request = self.context.get("request")
+        return request.user if request else None
+
+    def get_requested_by(self, obj):
+        return user_ref(obj.requested_by)
+
+    def get_requested_for(self, obj):
+        return {
+            **employee_ref(obj.requested_for),
+            "department": obj.requested_for.department.name if obj.requested_for.department_id else None,
+            "designation": obj.requested_for.designation.name if obj.requested_for.designation_id else None,
+        }
+
+    def get_approver(self, obj):
+        """The manager who must decide; null means HR decides (the colleague has no manager)."""
+        return user_ref(obj.approver.user) if obj.approver_id else None
+
+    def get_decided_by(self, obj):
+        return user_ref(obj.decided_by)
+
+    def get_task_id(self, obj):
+        return obj.task_id
+
+    def get_is_requester(self, obj):
+        user = self._user()
+        return bool(user and obj.requested_by_id == user.pk)
+
+    def get_can_decide(self, obj):
+        user = self._user()
+        return bool(user and peer_requests.can_decide(user, obj))
+
+    def get_can_cancel(self, obj):
+        user = self._user()
+        return bool(
+            user
+            and obj.is_pending
+            and (obj.requested_by_id == user.pk or user.is_super_admin)
+        )
+
+
+class TaskRequestCreateSerializer(serializers.Serializer):
+    """`employee_id` comes from the department-scoped autocomplete; the server re-checks the
+    department, so an id from elsewhere is rejected exactly like an unknown id."""
+
+    employee_id = serializers.IntegerField()
+    title = serializers.CharField(max_length=200)
+    description = serializers.CharField(required=False, allow_blank=True, max_length=5000)
+    priority = serializers.ChoiceField(choices=Task.Priority.choices, default=Task.Priority.MEDIUM)
+    start_date = serializers.DateTimeField(required=False, allow_null=True)
+    due_date = serializers.DateTimeField(required=False, allow_null=True)
+    requires_response = serializers.BooleanField(default=True)
+
+    def validate_title(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Title is required.")
+        return value
+
+    def validate(self, attrs):
+        return validate_task_dates(attrs)
+
+
+class TaskRequestDecisionSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500, trim_whitespace=True)

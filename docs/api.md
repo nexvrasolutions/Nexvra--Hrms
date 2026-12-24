@@ -72,6 +72,7 @@ Policy categories: `WORKING_HOURS`, `ATTENDANCE`, `BREAKS`, `LEAVE`, `HOLIDAYS`,
 | PATCH/PUT | `{id}/` | `employees.manage` | Same fields (no `initial_password`); `is_active` allowed. Escalation guards apply. `EXITED` requires `exit_date`. |
 | DELETE | `{id}/` | — | 405: employees are never deleted (set `EXITED`) |
 | GET/PATCH | `me/` | — | Self-service PATCH limited to `phone`, `address`, `emergency_contact_name/phone/relation` |
+| GET | `search/?q=` | `employees.search` (all roles) | Department-scoped autocomplete for picking a colleague: only people in **your own** department (from your employee record, never a parameter), 20 results, ranked by prefix match on name / @username / Employee ID. Minimal card: `id, full_name, employee_code, username, designation, department, photo_url`. Empty result — not an error — when you have no department. |
 | GET/POST/DELETE | `{id}/photo/` | GET: any signed-in user for current employees (former employees: record scope); change = self or HR outranking them | Multipart `photo` (png/jpg, validated). GET streams privately with `Cache-Control: private, max-age=86400`; request it as `?v=<photo_version>` (in employee, `/me` and directory cards), which changes with every new photo. Documents and attachments stay `no-store`. |
 
 ## Attendance — `/api/attendance/`
@@ -166,6 +167,20 @@ Categories: `OFFER_LETTER, APPOINTMENT_LETTER, CERTIFICATE, ID_DOCUMENT, PAYSLIP
 | POST | `{id}/start/`, `{id}/respond/` `{message}`, `{id}/complete/` `{message?}` | — (assignee only, else 403) | Completing a `requires_response` task needs a response first |
 | GET | `blocking/` | — | Your tasks that currently block checkout: `{exempt, count, results}` |
 
+### Peer task requests — `/api/tasks/requests/`
+
+An employee can ask a colleague in their department to take on a task. The request is **not** a task: nothing is assigned and nothing blocks the colleague until their reporting manager approves it. On approval the normal `Task` is created and linked back (`task_id`).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `requests/?role=to_approve` / `?role=made` | `tasks.assign_peer` (own) · `tasks.approve_team` / `tasks.manage` (to_approve) | `to_approve` = requests for your direct reports; `made` = requests you sent. Filters: `status`. Rows carry `can_decide`, `can_cancel`, `approver`, `requested_for`, `task_id`. |
+| POST | `requests/` | `tasks.assign_peer` | `{employee_id, title, description?, priority?, due_date?, requires_response?, note?}`. The colleague must be in your department, currently employed, and not you. A second pending request with the same title for the same colleague is refused (409). Notifies the colleague's manager. |
+| POST | `requests/{id}/approve/` | `tasks.approve_team` / `tasks.manage` | Only the **colleague's** reporting manager (or HR/Super Admin) may decide; never the requester. Creates the task and notifies requester + colleague. |
+| POST | `requests/{id}/reject/` | same | `{reason}` — required (10+ chars). No task is created. |
+| POST | `requests/{id}/cancel/` | `tasks.assign_peer` (requester) | Pending only (else 409). |
+
+Status codes: `400` invalid colleague/self/cross-department, `403` not your call, `409` already decided or duplicate. Rate limit `THROTTLE_TASK_REQUEST` (default `30/hour`).
+
 ## Messages — `/api/messages/` (`messages.use`, members only)
 
 | Method | Path | Notes |
@@ -187,7 +202,18 @@ Categories: `OFFER_LETTER, APPOINTMENT_LETTER, CERTIFICATE, ID_DOCUMENT, PAYSLIP
 
 `GET` list (filters `is_read`, `type`) · `GET unread-count/` · `GET updates/?since=<server_time>` → `{server_time, notifications[] (unread, created or refreshed after since, ≤ 20), unread_notifications, unread_messages|null}` (desktop alerts and header badges; without `since` only the counts) · `POST {id}/mark-read/` · `POST mark-all-read/`. Each notification has a `link` to the related screen.
 
-Types: `LEAVE_SUBMITTED, LEAVE_APPROVED, LEAVE_REJECTED, LEAVE_CANCELLED, PAYSLIP_PUBLISHED, DOCUMENT_SHARED, TASK_ASSIGNED, TASK_REMINDER, TASK_RESPONSE, TASK_COMPLETED, TASK_CANCELLED, MESSAGE_RECEIVED, GROUP_MESSAGE_RECEIVED, GROUP_ADDED, FILE_RECEIVED, OVERTIME_STARTED, OVERTIME_COMPLETED, SYNC_STATUS, WFH_*, OVERTIME_*, ATTENDANCE_AUTO_CHECKOUT, BREAK_AUTO_ENDED, PASSWORD_CHANGED, MEETING_SCHEDULED, MEETING_STARTED, MEETING_ENDED, MEETING_CANCELLED, RESUME_REQUESTED, RESUME_APPROVED, RESUME_REJECTED, GENERAL`. Each type has a category icon in the app (`frontend/src/lib/notifications.ts`, `components/notifications/NotificationIcon.tsx`). An identical unread notification raised again within 2 minutes is not repeated.
+### Browser push — `/api/notifications/push/`
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `push/` | `{enabled, public_key, subscribed, push_enabled, muted_types, muteable_types, always_pushed}`. `enabled` is false when the server has no VAPID keys — the app then simply keeps in-app notifications. No endpoint or key material is ever returned. |
+| POST | `push/subscribe/` | `{endpoint, keys: {p256dh, auth}}` (exactly the browser's `PushSubscription.toJSON()`). Re-subscribing the same endpoint updates it. Endpoints are restricted to known push services (FCM, Mozilla, WNS, Apple) over https, so the server cannot be used as an SSRF proxy. |
+| POST | `push/unsubscribe/` | `{endpoint?}` — removes that device (or all of yours). |
+| GET/PATCH | `preferences/` | `{push_enabled, muted_types[]}`. Security types (`PASSWORD_CHANGED`, …) are never muteable. Muting only silences push — nothing is hidden from the in-app list. |
+
+Push payloads are `{title, body, tag, url}`; the service worker shows them and opens `url` (relative only). Expired subscriptions (404/410 from the push service) are deleted automatically; other delivery failures never affect the stored in-app notification.
+
+Types: `TASK_REQUEST_CREATED, TASK_REQUEST_APPROVED, TASK_REQUEST_REJECTED, TASK_REQUEST_CANCELLED, LEAVE_SUBMITTED, LEAVE_APPROVED, LEAVE_REJECTED, LEAVE_CANCELLED, PAYSLIP_PUBLISHED, DOCUMENT_SHARED, TASK_ASSIGNED, TASK_REMINDER, TASK_RESPONSE, TASK_COMPLETED, TASK_CANCELLED, MESSAGE_RECEIVED, GROUP_MESSAGE_RECEIVED, GROUP_ADDED, FILE_RECEIVED, OVERTIME_STARTED, OVERTIME_COMPLETED, SYNC_STATUS, WFH_*, OVERTIME_*, ATTENDANCE_AUTO_CHECKOUT, BREAK_AUTO_ENDED, PASSWORD_CHANGED, MEETING_SCHEDULED, MEETING_STARTED, MEETING_ENDED, MEETING_CANCELLED, RESUME_REQUESTED, RESUME_APPROVED, RESUME_REJECTED, GENERAL`. Each type has a category icon in the app (`frontend/src/lib/notifications.ts`, `components/notifications/NotificationIcon.tsx`). An identical unread notification raised again within 2 minutes is not repeated.
 
 ## Reports & dashboard
 

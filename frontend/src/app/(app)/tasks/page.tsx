@@ -4,6 +4,8 @@ import { ListTodo, Plus } from "@/components/ui/icons";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AssignTaskModal } from "@/components/tasks/AssignTaskModal";
+import { RequestTaskModal } from "@/components/tasks/RequestTaskModal";
+import { TaskRequestsPanel } from "@/components/tasks/TaskRequestsPanel";
 import { PRIORITIES, PriorityBadge, TaskStatusBadge, handleOf } from "@/components/tasks/TaskBadges";
 import { TaskDetailModal } from "@/components/tasks/TaskDetailModal";
 import { Button } from "@/components/ui/Button";
@@ -17,7 +19,7 @@ import { fmtDate, fmtDateTime, humanize } from "@/lib/format";
 import { useResource } from "@/lib/hooks";
 import type { Paginated, Task } from "@/lib/types";
 
-type Tab = "mine" | "team" | "all";
+type Tab = "mine" | "team" | "all" | "requests";
 const STATUS_FILTERS = ["OPEN", "PENDING", "IN_PROGRESS", "OVERDUE", "COMPLETED", "CANCELLED"];
 
 function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) => void; version: number }) {
@@ -130,15 +132,27 @@ function TasksContent() {
   const pathname = usePathname();
   const params = useSearchParams();
   const [assigning, setAssigning] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   const [version, setVersion] = useState(0);
   const manage = can("tasks.manage");
+  // Employees may ask a colleague to take on work; their manager decides (see the backend).
+  const canRequest = can("tasks.assign_peer");
+  const canApprove = can("tasks.approve_team") || can("tasks.manage");
+  const [requestView, setRequestView] = useState<"to_approve" | "made">(canApprove ? "to_approve" : "made");
   const tabs = [
     ...(me?.employee ? [{ value: "mine" as Tab, label: "My tasks" }] : []),
     ...(can("tasks.view_team") && !can("tasks.view_all") ? [{ value: "team" as Tab, label: "Team tasks" }] : []),
     ...(can("tasks.view_all") ? [{ value: "all" as Tab, label: "All tasks" }] : []),
+    ...(canRequest || canApprove ? [{ value: "requests" as Tab, label: "Task requests" }] : []),
   ];
   const requested = params.get("tab") as Tab | null;
-  const [tab, setTab] = useState<Tab>(tabs.find((t) => t.value === requested)?.value ?? (manage ? "all" : tabs[0]?.value) ?? "mine");
+  const focusRequest = Number(params.get("request")) || null;
+  const [tab, setTab] = useState<Tab>(
+    tabs.find((t) => t.value === requested)?.value ??
+      (focusRequest ? "requests" : undefined) ??
+      (manage ? "all" : tabs[0]?.value) ??
+      "mine",
+  );
   const openTask = Number(params.get("task")) || null;
 
   function setTaskParam(id: number | null) {
@@ -155,15 +169,33 @@ function TasksContent() {
         title="Tasks"
         description={manage ? "Assign work to employees and follow their responses." : "Tasks HR has assigned to you."}
         actions={
-          manage && (
-            <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAssigning(true)}>
-              Assign task
-            </Button>
-          )
+          <>
+            {canRequest && (
+              <Button variant={manage ? "secondary" : "primary"} icon={<Plus className="h-4 w-4" />} onClick={() => setRequesting(true)}>
+                Request a task
+              </Button>
+            )}
+            {manage && (
+              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAssigning(true)}>
+                Assign task
+              </Button>
+            )}
+          </>
         }
       />
       {tabs.length > 1 && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
-      <TaskTable key={tab} tab={tab} onOpen={setTaskParam} version={version} />
+      {tab === "requests" ? (
+        <TaskRequestsPanel
+          version={version}
+          focusId={focusRequest}
+          view={requestView}
+          onViewChange={setRequestView}
+          onOpenTask={setTaskParam}
+          onChanged={() => setVersion((v) => v + 1)}
+        />
+      ) : (
+        <TaskTable key={tab} tab={tab as "mine" | "team" | "all"} onOpen={setTaskParam} version={version} />
+      )}
       <AssignTaskModal
         open={assigning}
         onClose={() => setAssigning(false)}
@@ -171,6 +203,16 @@ function TasksContent() {
           setAssigning(false);
           setVersion((v) => v + 1);
           setTaskParam(t.id);
+        }}
+      />
+      <RequestTaskModal
+        open={requesting}
+        onClose={() => setRequesting(false)}
+        onCreated={() => {
+          setRequesting(false);
+          setVersion((v) => v + 1);
+          setRequestView("made");
+          setTab("requests");
         }}
       />
       <TaskDetailModal taskId={openTask} onClose={() => setTaskParam(null)} onChanged={() => setVersion((v) => v + 1)} />

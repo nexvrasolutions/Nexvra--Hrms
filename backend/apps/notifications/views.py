@@ -7,8 +7,13 @@ from rest_framework.response import Response
 
 from apps.core.permissions import HasPermission
 
-from .models import Notification
-from .serializers import NotificationSerializer
+from . import push
+from .models import Notification, NotificationPreference
+from .serializers import (
+    NotificationPreferenceSerializer,
+    NotificationSerializer,
+    PushSubscriptionSerializer,
+)
 
 UPDATES_LIMIT = 20
 
@@ -68,3 +73,47 @@ class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, view
     def mark_all_read(self, request):
         updated = self.get_queryset().filter(is_read=False).update(is_read=True, read_at=timezone.now())
         return Response({"updated": updated})
+
+    # --- Web Push ---------------------------------------------------------------------
+    # Push is optional: when the server has no VAPID keys these endpoints still answer, and
+    # `enabled: false` tells the app to keep using polling only.
+
+    @action(detail=False, methods=["get"], url_path="push")
+    def push_state(self, request):
+        return Response(push.state_for(request.user))
+
+    @action(detail=False, methods=["post"], url_path="push/subscribe")
+    def push_subscribe(self, request):
+        if not push.enabled():
+            raise ValidationError({"detail": ["Browser push is not configured on this server."]})
+        serializer = PushSubscriptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        push.subscribe(
+            request.user,
+            serializer.validated_data["endpoint"],
+            serializer.validated_data["keys"]["p256dh"],
+            serializer.validated_data["keys"]["auth"],
+            request.META.get("HTTP_USER_AGENT", ""),
+        )
+        return Response(push.state_for(request.user), status=201)
+
+    @action(detail=False, methods=["post"], url_path="push/unsubscribe")
+    def push_unsubscribe(self, request):
+        endpoint = request.data.get("endpoint")
+        if not endpoint:
+            raise ValidationError({"endpoint": ["Required."]})
+        push.unsubscribe(request.user, endpoint)
+        return Response(push.state_for(request.user))
+
+    @action(detail=False, methods=["get", "patch"], url_path="preferences")
+    def preferences(self, request):
+        preference = NotificationPreference.for_user(request.user)
+        if request.method == "PATCH":
+            serializer = NotificationPreferenceSerializer(data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            if "push_enabled" in serializer.validated_data:
+                preference.push_enabled = serializer.validated_data["push_enabled"]
+            if "muted_types" in serializer.validated_data:
+                preference.muted_types = serializer.validated_data["muted_types"]
+            preference.save()
+        return Response(push.state_for(request.user))

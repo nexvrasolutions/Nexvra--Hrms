@@ -17,6 +17,8 @@ cd backend
 .venv/Scripts/ruff check .
 ```
 
+`ruff check` is the lint gate; `requirements-dev.txt` requires ruff 0.13 or newer (0.11/0.12 still report `UP038` on two pre-existing `isinstance` tuples, which newer ruff removed). There is no `ruff format` gate: the tree is hand-formatted at the configured 120 columns, and `ruff format` (any version) would rewrite ~67 files. If you want that reformat, do it as its own commit so review stays readable.
+
 Shared fixtures (`backend/conftest.py`) build a small organisation: `super_admin`, `hr`, `manager` (with direct reports `alice` and `bob`), and `other_manager` (with `carol`). Uploads go to a temporary directory, and passwords use a fast hasher in tests only.
 
 What the suite covers:
@@ -111,10 +113,26 @@ The flow tests create uniquely named `e2e-*` / `ui-*@example.test` employees and
 | Frontend | `lib/activity.test.ts`, `lib/worksession.test.ts`, `lib/linkify.test.tsx`, `lib/notifications.test.ts` | activity signals (input, wheel, focus, touch), moments kept until acknowledged, 40-minute outage reported later, new observation window after a meeting, sharing between tabs, one heartbeat per browser, device-wide detection restored after reload only when allowed; meeting pause / non-working / break separation and Resume Work states; link detection, unsafe schemes and credentials, markup rendered as text; desktop alert planning (foreground toast vs background popup, permission granted / denied / unsupported, once per item across tabs, burst summary, Messages page), popup tag + default sound + click |
 | | `components/attendance/MeetingResume.test.tsx`, `components/layout/NotificationCenter.test.tsx`, `app/(app)/dashboard/dashboard.test.tsx` | Resume Work instead of Check in, reason submitted, waiting / approved / rejected states, approval does not check in; meeting banner, no break, no heartbeat during a meeting; heartbeat body has activity metadata only; header counts + one alert per item in the background, permission request from a click; dashboard figures with three distinct colours and the auto-fit row |
 | E2E | `api/meetings-resume.spec.ts`, `ui/meetings-links-dashboard.spec.ts` | selected meeting over HTTP (participant paused, non-participant works, session continues, visibility), role limits, Resume Work refused outside an inactivity check-out, heartbeat payload validation; HR runs a meeting from the Meetings page and the participant sees working time paused; clickable message links with markup shown as text (no script runs); dashboard cards in one row at 1600 px, one per row at 420 px, three distinct colours in light and dark |
+| Backend | `apps/employees/tests/test_employee_search.py` | department-scoped autocomplete: only the caller's department, never another department, minimal fields, ranking (prefix first), 20-result cap, empty for callers without a department, short queries |
+| | `apps/tasks/tests/test_task_requests.py` | peer requests: create for a same-department colleague, self / cross-department / exited refused, duplicate pending refused, only the colleague's manager decides (requester, peer and unrelated manager refused), approve creates exactly one task and links it, reject needs a reason and creates nothing, cancel by requester, `role=to_approve` vs `made` never leak into each other, pending request never blocks the colleague's checkout, notifications to approver / requester / colleague |
+| | `apps/notifications/tests/test_push.py` | push state with and without VAPID keys, subscribe / unsubscribe (own devices only, idempotent), endpoint allowlist (metadata IP, plain http and unknown hosts refused), keys never returned, mute categories with security types always pushed, one push per event, expired subscription (410) deleted, provider error never breaks the stored notification, payload deep link |
+| Frontend | `lib/push.test.ts`, `components/notifications/PushNotificationsCard.test.tsx` | base64url VAPID decoding, availability rules (secure context, Push API, denied permission), no subscription without a worker, card states (not configured / unsupported / subscribed), mute list excludes security alerts, pause switch, saved payloads |
+| E2E | `api/peer-tasks-push.spec.ts`, `ui/peer-task-requests.spec.ts` | the three-actor flow over HTTP (request → manager approves → colleague receives the task) plus reject-with-reason, cross-department refusal and push registration; the same flow in the browser, department-scoped colleague search (a colleague from another department is not offered), and the notifications page push card |
+| Frontend | `components/pwa/ServiceWorkerRegistrar.test.tsx`, `components/pwa/InstallPrompt.test.tsx`, `lib/pwa.test.ts` | registers at `/` and only in production, no prompt on the first install, an update waits and is offered instead of taking over, "Later" sends nothing, a worker already waiting at load is offered, a `controllerchange` nobody asked for never reloads the page, the requested worker reloads the page once it takes over, the 3-second fallback reloads if it never reports back; install prompt only when the browser offers it, dismissal remembered; manifest/start-url/icon helpers |
+| E2E | `ui/pwa.spec.ts` | manifest, icons and worker served to signed-out visitors, PNG dimensions read from the files themselves, worker registers at `/` and controls the page, no `/api/` or signed-in HTML in Cache Storage, offline navigation falls back to `/offline` while API calls fail instead of answering from cache, `skipWaiting` only on the banner's message |
+| E2E | `ui/browser-push.spec.ts` (full Chromium: the headless shell has no notification API) | a push message delivered by DevTools becomes a system notification with our title, body, tag and deep link; a hostile payload cannot inject a script URL and is truncated; an unreadable payload falls back to the app defaults; with permission granted the settings card offers "Turn on for this device" instead of the blocked warning |
 
 New E2E flows create their own uniquely named employees through the HR API, so they can run any number of times per day.
 
-## Latest results (2026-10-05, release 4: meetings, Resume Work, activity detection, desktop alerts)
+## Latest results (2026-12-24, release 5: PWA, browser push, department search, peer task requests)
+
+| Suite | Result |
+|---|---|
+| Backend pytest (PostgreSQL 17) | 416 passed |
+| Frontend Vitest (unit + component, jsdom) | 234 passed (33 files); `tsc` clean; `next build` OK (32 routes, 30 static pages, no warnings) |
+| Playwright e2e (dev servers, :8000/:3000, `THROTTLE_LOGIN=1000/min`) | 83 passed (api + ui), one clean run of 5.3 min. Includes the new installable-PWA, browser-push and department-search specs. `ui/overtime-leave.spec.ts` now picks three consecutive working days inside the current leave year (and inside the company's own leave-year start month), so it no longer breaks when the old "21 days ahead" window crossed into the next year; it skips with a clear reason if a leave year has no three working days left. `ui/browser-push.spec.ts` runs in the full Chromium build, because the stripped headless shell has no notification API. |
+
+### Release 4 (2026-10-05, meetings, Resume Work, activity detection, desktop alerts)
 
 | Suite | Result |
 |---|---|

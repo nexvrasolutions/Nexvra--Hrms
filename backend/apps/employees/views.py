@@ -3,12 +3,14 @@ from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from apps.accounts import services as account_services
 from apps.audit import services as audit
 from apps.core.files import IMAGE_EXTENSIONS, private_file_response, validate_upload
 from apps.core.permissions import HasPermission, scope_queryset
 
+from . import search as colleague_search
 from . import services
 from .models import Employee
 from .serializers import (
@@ -37,6 +39,8 @@ class EmployeeViewSet(
         "retrieve": (),
         "me": (),
         "photo": (),
+        # Autocomplete is available to anyone who may see colleagues (own department only).
+        "search": ("employees.view_department", "employees.view_team", "employees.view_all"),
         "create": ("employees.manage",),
         "update": ("employees.manage",),
         "partial_update": ("employees.manage",),
@@ -44,6 +48,13 @@ class EmployeeViewSet(
     filterset_fields = ["department", "designation", "employment_status", "employment_type", "manager"]
     search_fields = ["employee_code", "user__username", "user__first_name", "user__last_name", "user__email"]
     ordering_fields = ["employee_code", "joining_date", "user__first_name"]
+
+    def get_throttles(self):
+        # The autocomplete is typed into, so it gets its own rate limit (THROTTLE_SEARCH).
+        if getattr(self, "action", None) == "search":
+            self.throttle_scope = "search"
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
 
     def get_queryset(self):
         qs = Employee.objects.select_related(
@@ -81,6 +92,22 @@ class EmployeeViewSet(
         if employee is None:
             raise Http404
         return employee
+
+    @action(detail=False, methods=["get"])
+    def search(self, request):
+        """Colleague autocomplete for the caller's own department.
+
+        The department comes from the caller's employee record, never from the request: sending
+        ?department=<other> has no effect. Results are capped (20) and carry only identity
+        fields. Someone without a department simply gets no suggestions.
+        """
+        query = request.query_params.get("q", "")
+        try:
+            colleagues = colleague_search.search_colleagues(request.user, query)
+            results = [colleague_search.search_result(employee) for employee in colleagues]
+        except colleague_search.NoDepartment:
+            results = []
+        return Response({"count": len(results), "limit": colleague_search.MAX_RESULTS, "results": results})
 
     @action(detail=False, methods=["get", "patch"])
     def me(self, request):

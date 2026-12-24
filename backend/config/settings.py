@@ -175,6 +175,13 @@ CORS_ALLOW_CREDENTIALS = True
 
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000")
 
+# Web Push (VAPID). Generate a pair once with:
+#   python -c "from py_vapid import Vapid01; v=Vapid01(); v.generate_keys(); print(v.private_pem().decode())"
+# Leave empty to run without browser push: in-app notifications keep working.
+VAPID_PUBLIC_KEY = env("VAPID_PUBLIC_KEY", default="")
+VAPID_PRIVATE_KEY = env("VAPID_PRIVATE_KEY", default="")
+VAPID_SUBJECT = env("VAPID_SUBJECT", default="mailto:hr@example.com")
+
 # --- Email ---------------------------------------------------------------------
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = env("EMAIL_HOST", default="")
@@ -228,6 +235,9 @@ REST_FRAMEWORK = {
         "login": env("THROTTLE_LOGIN", default="10/min"),
         "password_reset": env("THROTTLE_PASSWORD_RESET", default="5/hour"),
         "heartbeat": env("THROTTLE_HEARTBEAT", default="30/min"),
+        # Typed-into endpoints: colleague autocomplete and peer task requests.
+        "search": env("THROTTLE_SEARCH", default="60/min"),
+        "task_request": env("THROTTLE_TASK_REQUEST", default="30/hour"),
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
