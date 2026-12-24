@@ -41,6 +41,21 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+/** jsdom marks `location.reload` as unforgeable, so the whole location object is swapped. */
+function stubReload() {
+  const original = Object.getOwnPropertyDescriptor(window, "location");
+  const reload = vi.fn();
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: { ...window.location, reload, href: "http://localhost/" },
+  });
+  afterEach(() => {
+    if (original) Object.defineProperty(window, "location", original);
+  });
+  return reload;
+}
+
 describe("service worker registration", () => {
   it("registers the worker at the app scope", async () => {
     const { container } = fakeServiceWorker({});
@@ -117,5 +132,73 @@ describe("service worker registration", () => {
     render(<ServiceWorkerRegistrar />);
     await waitFor(() => expect(screen.getByTestId("sw-update-banner")).toBeTruthy());
     expect(container.register).toHaveBeenCalled();
+  });
+
+  it("does not reload the page when the controller changes on its own", async () => {
+    // The browser also fires controllerchange when a worker claims the page at first install or
+    // when another tab triggers an update. Reloading there would throw away what the user is
+    // doing, so the page only reloads after its own "Reload" click.
+    const { container } = fakeServiceWorker({});
+    render(<ServiceWorkerRegistrar />);
+    await waitFor(() => expect(container.register).toHaveBeenCalled());
+    const reload = stubReload();
+
+    act(() => {
+      container.dispatchEvent(new Event("controllerchange"));
+    });
+
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("reloads once the worker the user asked for takes over", async () => {
+    const { registration, container } = fakeServiceWorker({});
+    render(<ServiceWorkerRegistrar />);
+    await waitFor(() => expect(container.register).toHaveBeenCalled());
+    const worker = new FakeWorker();
+    act(() => {
+      registration.installing = worker;
+      registration.dispatchEvent(new Event("updatefound"));
+      worker.state = "installed";
+      worker.dispatchEvent(new Event("statechange"));
+    });
+    const reload = stubReload();
+
+    act(() => {
+      fireEvent.click(screen.getByTestId("sw-update-reload"));
+    });
+    expect(reload).not.toHaveBeenCalled(); // still waiting for the new worker
+    act(() => {
+      container.dispatchEvent(new Event("controllerchange"));
+    });
+
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads anyway when the new worker never reports back", async () => {
+    const { registration } = fakeServiceWorker({});
+    render(<ServiceWorkerRegistrar />);
+    await waitFor(() => expect(registration.update).not.toBeNull());
+    const worker = new FakeWorker();
+    act(() => {
+      registration.installing = worker;
+      registration.dispatchEvent(new Event("updatefound"));
+      worker.state = "installed";
+      worker.dispatchEvent(new Event("statechange"));
+    });
+    const reload = stubReload();
+
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        fireEvent.click(screen.getByTestId("sw-update-reload"));
+      });
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 });

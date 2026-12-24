@@ -17,6 +17,8 @@ cd backend
 .venv/Scripts/ruff check .
 ```
 
+`ruff check` is the lint gate; `requirements-dev.txt` requires ruff 0.13 or newer (0.11/0.12 still report `UP038` on two pre-existing `isinstance` tuples, which newer ruff removed). There is no `ruff format` gate: the tree is hand-formatted at the configured 120 columns, and `ruff format` (any version) would rewrite ~67 files. If you want that reformat, do it as its own commit so review stays readable.
+
 Shared fixtures (`backend/conftest.py`) build a small organisation: `super_admin`, `hr`, `manager` (with direct reports `alice` and `bob`), and `other_manager` (with `carol`). Uploads go to a temporary directory, and passwords use a fast hasher in tests only.
 
 What the suite covers:
@@ -116,6 +118,7 @@ The flow tests create uniquely named `e2e-*` / `ui-*@example.test` employees and
 | | `apps/notifications/tests/test_push.py` | push state with and without VAPID keys, subscribe / unsubscribe (own devices only, idempotent), endpoint allowlist (metadata IP, plain http and unknown hosts refused), keys never returned, mute categories with security types always pushed, one push per event, expired subscription (410) deleted, provider error never breaks the stored notification, payload deep link |
 | Frontend | `lib/push.test.ts`, `components/notifications/PushNotificationsCard.test.tsx` | base64url VAPID decoding, availability rules (secure context, Push API, denied permission), no subscription without a worker, card states (not configured / unsupported / subscribed), mute list excludes security alerts, pause switch, saved payloads |
 | E2E | `api/peer-tasks-push.spec.ts`, `ui/peer-task-requests.spec.ts` | the three-actor flow over HTTP (request → manager approves → colleague receives the task) plus reject-with-reason, cross-department refusal and push registration; the same flow in the browser, department-scoped colleague search (a colleague from another department is not offered), and the notifications page push card |
+| Frontend | `components/pwa/ServiceWorkerRegistrar.test.tsx`, `components/pwa/InstallPrompt.test.tsx`, `lib/pwa.test.ts` | registers at `/` and only in production, no prompt on the first install, an update waits and is offered instead of taking over, "Later" sends nothing, a worker already waiting at load is offered, a `controllerchange` nobody asked for never reloads the page, the requested worker reloads the page once it takes over, the 3-second fallback reloads if it never reports back; install prompt only when the browser offers it, dismissal remembered; manifest/start-url/icon helpers |
 | E2E | `ui/pwa.spec.ts` | manifest, icons and worker served to signed-out visitors, PNG dimensions read from the files themselves, worker registers at `/` and controls the page, no `/api/` or signed-in HTML in Cache Storage, offline navigation falls back to `/offline` while API calls fail instead of answering from cache, `skipWaiting` only on the banner's message |
 | E2E | `ui/browser-push.spec.ts` (full Chromium: the headless shell has no notification API) | a push message delivered by DevTools becomes a system notification with our title, body, tag and deep link; a hostile payload cannot inject a script URL and is truncated; an unreadable payload falls back to the app defaults; with permission granted the settings card offers "Turn on for this device" instead of the blocked warning |
 
@@ -126,7 +129,7 @@ New E2E flows create their own uniquely named employees through the HR API, so t
 | Suite | Result |
 |---|---|
 | Backend pytest (PostgreSQL 17) | 416 passed |
-| Frontend Vitest (unit + component, jsdom) | 231 passed (33 files); `tsc` clean; `next build` OK |
+| Frontend Vitest (unit + component, jsdom) | 234 passed (33 files); `tsc` clean; `next build` OK (32 routes, 30 static pages, no warnings) |
 | Playwright e2e (dev servers, :8000/:3000, `THROTTLE_LOGIN=1000/min`) | 83 passed (api + ui), one clean run of 5.3 min. Includes the new installable-PWA, browser-push and department-search specs. `ui/overtime-leave.spec.ts` now picks three consecutive working days inside the current leave year (and inside the company's own leave-year start month), so it no longer breaks when the old "21 days ahead" window crossed into the next year; it skips with a clear reason if a leave year has no three working days left. `ui/browser-push.spec.ts` runs in the full Chromium build, because the stripped headless shell has no notification API. |
 
 ### Release 4 (2026-10-05, meetings, Resume Work, activity detection, desktop alerts)
