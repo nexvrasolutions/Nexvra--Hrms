@@ -1,6 +1,7 @@
 import datetime
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from apps.core.mail import send_email
@@ -13,6 +14,7 @@ ENTITY_LINKS = {
     "payroll.Payslip": "/payslips/{id}",
     "documents.EmployeeDocument": "/documents",
     "tasks.Task": "/tasks?task={id}",
+    "tasks.TaskAssignmentRequest": "/tasks?request={id}",
     "messaging.Conversation": "/messages?c={id}",
     "attendance.OvertimeSession": "/attendance",
     "attendance.AttendanceRecord": "/attendance",
@@ -20,6 +22,14 @@ ENTITY_LINKS = {
     "attendance.Meeting": "/meetings",
     "attendance.ResumeWorkRequest": "/attendance?tab=resume",
 }
+
+
+def push_url(obj):
+    """Deep link for a push message: the same target the in-app notification opens."""
+    if obj is None:
+        return "/notifications"
+    template = ENTITY_LINKS.get(obj._meta.label)
+    return template.format(id=obj.pk) if template else "/notifications"
 
 
 def link_for(notification):
@@ -64,6 +74,13 @@ def notify(recipients, type, title, message="", obj=None, email=False):
             )
         )
     Notification.objects.bulk_create(rows)
+    if rows:
+        from .push import push_to_users  # local import: push depends on this module
+
+        recipients = [row.recipient for row in rows]
+        url = push_url(obj)
+        # Push only after the surrounding transaction commits: never announce a rolled-back event.
+        transaction.on_commit(lambda: push_to_users(recipients, type, title, message, url))
     if email and rows:
         link = f"{settings.FRONTEND_URL.rstrip('/')}{link_for(rows[0]) or '/notifications'}"
         for row in rows:  # one email each, so recipients never see each other's addresses
@@ -100,4 +117,8 @@ def notify_collapsed(recipient, type, title, message, obj):
     existing.message = message
     existing.created_at = timezone.now()
     existing.save(update_fields=["title", "message", "created_at"])
+    from .push import push_to_users
+
+    url = push_url(obj)
+    transaction.on_commit(lambda: push_to_users([recipient], type, title, message, url))
     return existing

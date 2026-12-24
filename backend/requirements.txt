@@ -7,3 +7,4 @@ drf-spectacular>=0.28
 psycopg[binary]>=3.2,<3.3
 Pillow>=11.0
 gunicorn>=23.0; sys_platform != "win32"
+pywebpush>=2.0,<3.0

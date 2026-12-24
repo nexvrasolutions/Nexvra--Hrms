@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { DEMO, json } from "../support/api";
+import { DEMO, Session, json } from "../support/api";
 import { browserPost, expectToast, freshEmployee, hrSession } from "../support/people";
 import { uiLoginToDashboard, cardActions } from "./helpers";
 
@@ -53,14 +53,49 @@ test("overtime: declaration, HR approval, start with a live timer, stop", async 
   await expect(page.getByRole("row").filter({ hasText: "Completed" })).toHaveCount(1);
 });
 
-function leaveDates() {
-  const start = new Date();
-  start.setDate(start.getDate() + 21);
-  if (start.getMonth() === 11 && start.getDate() > 27) start.setFullYear(start.getFullYear() + 1, 0, 6);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 2);
-  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return { start: iso(start), end: iso(end), year: start.getFullYear() };
+/** The leave year the balance card shows: the company can start its leave year in any month. */
+function leaveYear(settings: { leave_year_start_month?: number | null }, today = new Date()): number {
+  const startMonth = settings.leave_year_start_month || 1;
+  return today.getMonth() + 1 >= startMonth ? today.getFullYear() : today.getFullYear() - 1;
+}
+
+/**
+ * Three consecutive working days inside `year`, in the future.
+ *
+ * The employee balance card only shows the current leave year, so a request that crosses into
+ * the next year never appears there (this used to fail every December). Returns null when the
+ * year has no such window left, e.g. in the last days of December.
+ */
+async function leaveWindow(hr: Session, year: number) {
+  const settings = await json(await hr.get("/api/settings/"), 200);
+  const workingDays: number[] = settings.working_days?.length ? settings.working_days : [0, 1, 2, 3, 4];
+  const holidays = await json(await hr.get(`/api/holidays/?year=${year}`), 200);
+  const closed = new Set<string>(holidays.map((holiday: { date: string }) => holiday.date));
+  const iso = (day: Date) =>
+    `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  // 0 = Monday in the company settings, 0 = Sunday in JavaScript.
+  const isWorking = (day: Date) => workingDays.includes((day.getDay() + 6) % 7) && !closed.has(iso(day));
+
+  const first = new Date();
+  first.setDate(first.getDate() + 21);
+  if (leaveYear(settings, first) !== year) first.setTime(Date.now());
+  first.setDate(first.getDate() + 1); // tomorrow at the earliest
+
+  const plus = (day: Date, days: number) => {
+    const moved = new Date(day);
+    moved.setDate(moved.getDate() + days);
+    return moved;
+  };
+
+  for (let offset = 0; offset < 60; offset += 1) {
+    const start = plus(first, offset);
+    const end = plus(start, 2);
+    if (leaveYear(settings, end) !== year) break;
+    if ([0, 1, 2].every((i) => isWorking(plus(start, i)))) {
+      return { start: iso(start), end: iso(end) };
+    }
+  }
+  return null;
 }
 
 test("leave: balance unchanged while pending, deducted on approval, then locked", async ({ page, browser }) => {
@@ -68,7 +103,14 @@ test("leave: balance unchanged while pending, deducted on approval, then locked"
   const person = await freshEmployee(hr, { managerCode: "DEMO-003" });
   const types = await json(await hr.get("/api/leaves/types/"), 200);
   const annual = types.find((t: { code: string }) => t.code === "DEMO-AL");
-  const { start, end, year } = leaveDates();
+  const settings = await json(await hr.get("/api/settings/"), 200);
+  const year = leaveYear(settings);
+  const window = await leaveWindow(hr, year);
+  if (!window) {
+    test.skip(true, `no three consecutive working days left in leave year ${year}`);
+    return;
+  }
+  const { start, end } = window;
   await json(
     await hr.post("/api/leaves/balances/allocate/", { leave_type: annual.id, year, allocated: "12", employees: [person.id] }),
     200,

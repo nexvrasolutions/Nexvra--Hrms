@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { RequirePermission } from "@/components/layout/AppShell";
 import { ButtonLink } from "@/components/ui/Button";
 import { Avatar, photoUrl, Card, PageHeader, StatusBadge } from "@/components/ui/Display";
-import { FilterSelect, SearchInput } from "@/components/ui/Field";
+import { EmployeeSearch } from "@/components/employees/EmployeeSearch";
+import { FilterSelect } from "@/components/ui/Field";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/States";
 import { PAGE_SIZE, Pagination, TBody, THead, Table, Td, Th } from "@/components/ui/Table";
 import { Can } from "@/lib/auth";
@@ -51,7 +52,15 @@ function EmployeesList() {
       />
       <Card>
         <div className="flex flex-col gap-3 border-b border-surface-container-high/40 p-4 sm:flex-row sm:flex-wrap">
-          <SearchInput label="Search name, email or ID" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {/* Suggests colleagues from the caller's own department (server-enforced) and opens
+              their record on selection; typing still filters the table below. */}
+          <EmployeeSearch
+            className="w-full sm:w-64"
+            label="Search name, email or ID"
+            value={search}
+            onChange={setSearch}
+            onSelect={(employee) => router.push(`/employees/${employee.id}`)}
+          />
           <FilterSelect label="Department" value={department} onChange={(e) => setDepartment(e.target.value)}>
             <option value="">All departments</option>
             {departments.data?.results.map((d) => (

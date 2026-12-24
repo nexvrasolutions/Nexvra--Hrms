@@ -23,6 +23,7 @@ PERMISSIONS = {
     "holidays.manage": "Manage the holiday calendar",
     "employees.view_team": "View direct reports",
     "employees.view_all": "View all employees",
+    "employees.view_department": "Search colleagues in own department",
     "employees.manage": "Create and edit employees",
     "attendance.self": "Check in and check out",
     "attendance.view_team": "View team attendance",
@@ -46,6 +47,8 @@ PERMISSIONS = {
     "tasks.view_team": "View tasks assigned to direct reports",
     "tasks.view_all": "View all tasks",
     "tasks.manage": "Assign, edit, remind and cancel tasks",
+    "tasks.assign_peer": "Request a task for a colleague in the same department",
+    "tasks.approve_team": "Approve or reject task requests for direct reports",
     "messages.use": "Send and receive private messages and files",
     "policies.manage": "Create, edit and publish company policies",
     "wfh.approve": "Approve or reject work-from-home requests",
@@ -54,9 +57,20 @@ PERMISSIONS = {
     "resume.approve": "Approve or reject Resume Work requests after an automatic check-out",
 }
 
-_EMPLOYEE = {"attendance.self", "leave.apply", "payroll.view_own", "documents.view_own", "messages.use"}
+_EMPLOYEE = {
+    "attendance.self",
+    "leave.apply",
+    "payroll.view_own",
+    "documents.view_own",
+    "messages.use",
+    # Colleague autocomplete (own department only) and peer task requests.
+    "employees.view_department",
+    "tasks.assign_peer",
+}
 _MANAGER = _EMPLOYEE | {
     "employees.view_team",
+    # A manager approves the task requests sent to their own direct reports.
+    "tasks.approve_team",
     "attendance.view_team",
     "leave.view_team",
     "leave.approve_team",

@@ -420,6 +420,27 @@ export interface Task {
   responses?: { id: number; author: UserRef | null; message: string; created_at: string }[];
 }
 
+/**
+ * A colleague returned by GET /api/employees/search/ (own department only).
+ * Deliberately minimal: no email, phone or other confidential employee field.
+ */
+export interface Colleague {
+  id: number;
+  employee_code: string;
+  full_name: string;
+  username: string | null;
+  department: { id: number; name: string } | null;
+  designation: { id: number; name: string } | null;
+  has_photo: boolean;
+  photo_version: string | null;
+}
+
+export interface ColleagueSearch {
+  count: number;
+  limit: number;
+  results: Colleague[];
+}
+
 export interface AssigneeLookup {
   looked_up_by: "employee_code" | "username";
   employee: EmployeeRef & { department: string | null; designation: string | null; is_self: boolean };
@@ -661,6 +682,36 @@ export interface EmployeeDocument {
   visible_to_employee?: boolean;
   uploaded_by_name: string | null;
   created_at: string;
+}
+
+export type TaskRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+
+/**
+ * An employee asking a colleague to take on a task. It becomes a real Task only after the
+ * colleague's reporting manager approves it (backend/apps/tasks/peer_requests.py).
+ */
+export interface TaskRequest {
+  id: number;
+  status: TaskRequestStatus;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  start_date: string | null;
+  due_date: string | null;
+  requires_response: boolean;
+  requested_by: UserRef | null;
+  requested_for: EmployeeRef & { department: string | null; designation: string | null };
+  /** The manager who must decide; null means HR decides (no manager on record). */
+  approver: UserRef | null;
+  decided_by: UserRef | null;
+  decided_at: string | null;
+  decision_note: string;
+  task_id: number | null;
+  is_requester: boolean;
+  can_decide: boolean;
+  can_cancel: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Notification {

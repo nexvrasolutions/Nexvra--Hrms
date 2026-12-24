@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { DesktopAlertsControl, useNotificationCenter } from "@/components/layout/NotificationCenter";
 import { NotificationIcon } from "@/components/notifications/NotificationIcon";
+import { PushNotificationsCard } from "@/components/notifications/PushNotificationsCard";
 import { Card, PageHeader } from "@/components/ui/Display";
 import { Tabs, useToast } from "@/components/ui/Overlay";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/States";
@@ -69,6 +70,7 @@ export default function NotificationsPage() {
           </div>
         }
       />
+      <PushNotificationsCard />
       <Tabs
         tabs={[
           { value: "all", label: "All" },

@@ -4,7 +4,8 @@ import { PASSWORD } from "../support/api";
 export async function uiLogin(page: Page, email: string, password = PASSWORD) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  // The "Show password" button also carries a label containing "Password"; target the field.
+  await page.getByRole("textbox", { name: /^Password/ }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
