@@ -19,7 +19,7 @@ for (const role of ROLES) {
 
     await menu.getByRole("link", { name: "Tasks" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Assign task" })).toHaveCount(role.manageTasks ? 1 : 0);
+    await expect(page.getByRole("button", { name: "Assign tasks" })).toHaveCount(1); // every role
 
     await page.goto("/reports");
     if (role.monitoring) {

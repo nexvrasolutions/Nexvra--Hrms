@@ -29,6 +29,7 @@ from apps.notifications.models import Notification
 from apps.notifications.services import notify
 
 from .models import Task, TaskAssignmentRequest
+from .services import is_official
 
 # Guards against a single employee flooding a colleague's manager with requests.
 MAX_PENDING_PER_REQUESTER = 20
@@ -178,6 +179,8 @@ def approve(request, request_obj, note=""):
         requires_response=request_obj.requires_response,
         assigned_by=request_obj.requested_by,
         assigned_to=target,
+        # The approval says the work may be done, not that it was done well.
+        needs_validation=not is_official(request_obj.requested_by, target),
     )
     request_obj.status = TaskAssignmentRequest.Status.APPROVED
     request_obj.decided_by = request.user
@@ -205,7 +208,8 @@ def approve(request, request_obj, note=""):
         request,
         "TASK_REQUEST_APPROVED",
         obj=request_obj,
-        metadata={"task": task.pk, "assigned_to": target.pk, "employee_code": target.employee_code},
+        metadata={"task": task.pk, "assigned_to": target.pk, "employee_code": target.employee_code,
+                  "needs_validation": task.needs_validation},
     )
     return request_obj
 

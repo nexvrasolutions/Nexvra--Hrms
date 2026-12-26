@@ -55,7 +55,12 @@ test("tasks: assignment by username, role limits, and checkout protection cannot
   expect(task.assigned_to.employee_code).toBe(person.employeeCode);
 
   const me = await login(person.email, person.password);
-  expect((await me.post("/api/tasks/", { username: DEMO.employee, title: "x" })).status()).toBe(403);
+  // An employee may assign to anyone in the company, but cannot make the task block a check-out.
+  const given = { username: "demo.employee", title: `From a colleague ${person.username}` };
+  const blocking = await me.post("/api/tasks/", { ...given, requires_response: true });
+  expect(blocking.status()).toBe(400);
+  expect((await blocking.json()).error.fields.requires_response).toBeTruthy();
+  expect((await json(await me.post("/api/tasks/", given), 201)).requires_response).toBe(false);
   expect((await me.post(`/api/tasks/${task.id}/cancel/`)).status()).toBe(403);
   expect((await me.patch(`/api/tasks/${task.id}/`, { title: "Mine now" })).status()).toBe(403);
 

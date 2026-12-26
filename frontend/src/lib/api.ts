@@ -55,12 +55,27 @@ export function onUnauthenticated(listener: () => void): () => void {
   };
 }
 
+/**
+ * Asked when the server wants the password again before a sensitive change
+ * (components/layout/ReauthDialog.tsx). Resolves true once it was confirmed.
+ */
+let passwordPrompt: (() => Promise<boolean>) | null = null;
+
+export function onPasswordRequired(prompt: () => Promise<boolean>): () => void {
+  passwordPrompt = prompt;
+  return () => {
+    if (passwordPrompt === prompt) passwordPrompt = null;
+  };
+}
+
 export interface RequestOptions {
   method?: string;
   body?: unknown;
   params?: Record<string, string | number | boolean | undefined | null>;
   fetchImpl?: typeof fetch;
   cookies?: string;
+  /** Internal: this is the repeat after the password was confirmed. */
+  confirmed?: boolean;
 }
 
 /**
@@ -92,7 +107,12 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
   const res = await (opts.fetchImpl ?? fetch)(url, { method, headers, body, credentials: "same-origin" });
   if (!res.ok) {
     if (res.status === 401) unauthenticatedListener?.();
-    throw await toError(res);
+    const error = await toError(res);
+    // Nothing was changed by the refused request, so it is safe to send it again.
+    if (error.code === "reauthentication_required" && !opts.confirmed && (await passwordPrompt?.())) {
+      return api<T>(path, { ...opts, confirmed: true });
+    }
+    throw error;
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

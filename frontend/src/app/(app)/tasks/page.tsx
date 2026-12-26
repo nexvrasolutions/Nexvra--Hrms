@@ -15,20 +15,27 @@ import { Tabs } from "@/components/ui/Overlay";
 import { EmptyState, ErrorState, Loading, NoAccess, SkeletonRows } from "@/components/ui/States";
 import { PAGE_SIZE, Pagination, TBody, THead, Table, Td, Th } from "@/components/ui/Table";
 import { useAuth } from "@/lib/auth";
-import { fmtDate, fmtDateTime, humanize } from "@/lib/format";
+import { fmtDateTime, humanize } from "@/lib/format";
 import { useResource } from "@/lib/hooks";
 import type { Paginated, Task } from "@/lib/types";
 
-type Tab = "mine" | "team" | "all" | "requests";
+type Tab = "mine" | "team" | "assigned" | "all" | "requests";
+const TITLES = { mine: "Tasks assigned to me", team: "My team's tasks", assigned: "Tasks I assigned", all: "All tasks", requests: "" };
 const STATUS_FILTERS = ["OPEN", "PENDING", "IN_PROGRESS", "OVERDUE", "COMPLETED", "CANCELLED"];
+// Finished tasks from colleagues that count for performance only after this person's review.
+const TO_VALIDATE = "TO_VALIDATE";
 
 function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) => void; version: number }) {
+  const { can } = useAuth();
+  const canReview = can("tasks.manage") || can("tasks.approve_team");
   const [status, setStatus] = useState(tab === "mine" ? "OPEN" : "");
   const [priority, setPriority] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const { data, error, loading, reload } = useResource<Paginated<Task>>("/api/tasks/", {
-    mine: tab === "mine" ? true : tab === "team" ? false : undefined,
+    mine: tab === "mine" || undefined,
+    team: tab === "team" || undefined,
+    assigned_by_me: tab === "assigned" || undefined,
     status,
     priority,
     search,
@@ -41,7 +48,7 @@ function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) =>
   return (
     <Card>
       <CardHeader
-        title={tab === "mine" ? "Tasks assigned to me" : tab === "team" ? "My team's tasks" : "All tasks"}
+        title={TITLES[tab]}
         actions={
           <>
             {showAssignee && <SearchInput label="Search tasks or people" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />}
@@ -52,6 +59,7 @@ function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) =>
                   {s === "OPEN" ? "Open (pending or in progress)" : humanize(s)}
                 </option>
               ))}
+              {canReview && (tab === "team" || tab === "all") && <option value={TO_VALIDATE}>Waiting for my quality review</option>}
             </FilterSelect>
             <FilterSelect label="Priority" value={priority} onChange={(e) => { setPriority(e.target.value); setPage(1); }}>
               <option value="">All priorities</option>
@@ -69,15 +77,16 @@ function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) =>
       ) : loading && !data ? (
         <SkeletonRows />
       ) : !data?.results.length ? (
-        <EmptyState icon={<ListTodo className="h-5 w-5" />} title="No tasks" description={tab === "mine" ? "Tasks HR assigns to you appear here." : "No tasks match these filters."} />
+        <EmptyState icon={<ListTodo className="h-5 w-5" />} title="No tasks" description={tab === "mine" ? "Tasks assigned to you appear here." : "No tasks match these filters."} />
       ) : (
         <>
           <Table>
             <THead>
               <Th>Task</Th>
               {showAssignee && <Th>Assigned to</Th>}
+              <Th>Category</Th>
               <Th>Priority</Th>
-              <Th>Due</Th>
+              <Th>Deadline</Th>
               <Th>Status</Th>
               <Th>Response</Th>
               <Th>Updated</Th>
@@ -89,7 +98,7 @@ function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) =>
                     <button className="text-left font-medium text-primary hover:underline" onClick={(e) => { e.stopPropagation(); onOpen(t.id); }}>
                       {t.title}
                     </button>
-                    <p className="text-xs text-on-surface-variant">by {t.assigned_by ? handleOf(t.assigned_by) : "—"}</p>
+                    <p className="text-xs text-on-surface-variant">by {t.assigned_by ? handleOf(t.assigned_by) : "—"}{t.assigned_by?.department && ` · ${t.assigned_by.department}`}</p>
                     {t.is_blocking && <Badge tone="amber">Response needed before checkout</Badge>}
                   </Td>
                   {showAssignee && (
@@ -98,16 +107,18 @@ function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) =>
                         <>
                           <span className="font-medium text-primary">{t.assigned_to.full_name}</span>
                           <span className="ml-2 font-code-mono text-code-mono text-outline">{t.assigned_to.employee_code}</span>
+                          <p className="text-xs text-on-surface-variant">{t.assigned_to.department ?? "No department"}</p>
                         </>
                       ) : (
                         <span className="text-on-surface-variant">Unassigned</span>
                       )}
                     </Td>
                   )}
+                  <Td>{t.category?.name ?? <span className="text-outline">—</span>}</Td>
                   <Td>
                     <PriorityBadge priority={t.priority} />
                   </Td>
-                  <Td>{fmtDate(t.due_date)}</Td>
+                  <Td>{t.due_date ? fmtDateTime(t.due_date) : "—"}</Td>
                   <Td>
                     <TaskStatusBadge task={t} />
                   </Td>
@@ -135,6 +146,8 @@ function TasksContent() {
   const [requesting, setRequesting] = useState(false);
   const [version, setVersion] = useState(0);
   const manage = can("tasks.manage");
+  // Direct assignment to anybody in the company (the server decides who may do it).
+  const canAssign = manage || can("tasks.assign");
   // Employees may ask a colleague to take on work; their manager decides (see the backend).
   const canRequest = can("tasks.assign_peer");
   const canApprove = can("tasks.approve_team") || can("tasks.manage");
@@ -142,6 +155,7 @@ function TasksContent() {
   const tabs = [
     ...(me?.employee ? [{ value: "mine" as Tab, label: "My tasks" }] : []),
     ...(can("tasks.view_team") && !can("tasks.view_all") ? [{ value: "team" as Tab, label: "Team tasks" }] : []),
+    ...(canAssign ? [{ value: "assigned" as Tab, label: "Assigned by me" }] : []),
     ...(can("tasks.view_all") ? [{ value: "all" as Tab, label: "All tasks" }] : []),
     ...(canRequest || canApprove ? [{ value: "requests" as Tab, label: "Task requests" }] : []),
   ];
@@ -167,17 +181,17 @@ function TasksContent() {
     <>
       <PageHeader
         title="Tasks"
-        description={manage ? "Assign work to employees and follow their responses." : "Tasks HR has assigned to you."}
+        description={manage ? "Assign work to employees and follow their responses." : canAssign ? "Your tasks, and the tasks you give to colleagues." : "Tasks assigned to you."}
         actions={
           <>
             {canRequest && (
-              <Button variant={manage ? "secondary" : "primary"} icon={<Plus className="h-4 w-4" />} onClick={() => setRequesting(true)}>
+              <Button variant={canAssign ? "secondary" : "primary"} icon={<Plus className="h-4 w-4" />} onClick={() => setRequesting(true)}>
                 Request a task
               </Button>
             )}
-            {manage && (
+            {canAssign && (
               <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAssigning(true)}>
-                Assign task
+                Assign tasks
               </Button>
             )}
           </>
@@ -194,16 +208,12 @@ function TasksContent() {
           onChanged={() => setVersion((v) => v + 1)}
         />
       ) : (
-        <TaskTable key={tab} tab={tab as "mine" | "team" | "all"} onOpen={setTaskParam} version={version} />
+        <TaskTable key={tab} tab={tab} onOpen={setTaskParam} version={version} />
       )}
       <AssignTaskModal
         open={assigning}
         onClose={() => setAssigning(false)}
-        onCreated={(t) => {
-          setAssigning(false);
-          setVersion((v) => v + 1);
-          setTaskParam(t.id);
-        }}
+        onAssigned={() => setVersion((v) => v + 1)}
       />
       <RequestTaskModal
         open={requesting}

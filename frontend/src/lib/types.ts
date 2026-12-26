@@ -11,6 +11,8 @@ export interface Me {
   full_name: string;
   role: { id: number; code: RoleCode; name: string; level: number };
   permissions: string[];
+  /** Saved on the account (PATCH /api/auth/preferences/). */
+  theme?: "light" | "dark" | "system";
   employee: {
     id: number;
     employee_code: string;
@@ -393,6 +395,13 @@ export interface UserRef {
   username: string | null;
 }
 
+export type TaskComplexity = "LOW" | "MEDIUM" | "HIGH";
+export interface TaskCategory {
+  id: number;
+  name: string;
+  is_active: boolean;
+}
+
 export interface Task {
   id: number;
   title: string;
@@ -404,8 +413,8 @@ export interface Task {
   display_status: TaskStatus | "OVERDUE";
   is_overdue: boolean;
   requires_response: boolean;
-  assigned_to: EmployeeRef | null;
-  assigned_by: UserRef | null;
+  assigned_to: (EmployeeRef & { department?: string | null }) | null;
+  assigned_by: (UserRef & { department?: string | null }) | null;
   acknowledged_at: string | null;
   response: string;
   responded_at: string | null;
@@ -417,6 +426,25 @@ export interface Task {
   is_blocking: boolean;
   is_assignee: boolean;
   can_manage: boolean;
+  category?: { id: number; name: string } | null;
+  complexity?: TaskComplexity | "";
+  /** Assigned by a colleague: counts for performance only after HR or the manager approved it. */
+  needs_validation?: boolean;
+  review_status?: "APPROVED" | "NEEDS_IMPROVEMENT" | "" | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  /** Detail only. Recorded working time; "UNAVAILABLE" when no start/stop events exist, null when
+   * the viewer only assigned the task (then the review fields are null as well). */
+  work_time?: null | {
+    status: "RECORDED" | "PARTIAL" | "UNAVAILABLE";
+    seconds: number | null;
+    started_at: string | null;
+    running: boolean;
+  };
+  reviewed_by?: UserRef | null;
+  can_review?: boolean;
+  /** Reviewer only: tasks these two people gave each other the other way round (90 days). */
+  exchanged_tasks?: number | null;
   responses?: { id: number; author: UserRef | null; message: string; created_at: string }[];
 }
 
@@ -435,15 +463,36 @@ export interface Colleague {
   photo_version: string | null;
 }
 
-export interface ColleagueSearch {
+export interface ColleagueSearch<T extends Colleague = Colleague> {
   count: number;
   limit: number;
-  results: Colleague[];
+  results: T[];
 }
 
-export interface AssigneeLookup {
-  looked_up_by: "employee_code" | "username";
-  employee: EmployeeRef & { department: string | null; designation: string | null; is_self: boolean };
+/** From GET /api/tasks/assignees/ (every department). */
+export interface Assignee extends Colleague {
+  /** Whether the caller may make a task block this person's check-out. */
+  can_require_response: boolean;
+}
+
+export interface TaskHistoryEntry {
+  id: number;
+  action: string;
+  label: string;
+  by: string | null;
+  at: string;
+  changes: { field: string; from: unknown; to: unknown }[];
+}
+
+export interface LoginDevice {
+  id: number;
+  label: string;
+  ip_address: string | null;
+  created_at: string;
+  last_used_at: string;
+  remembered: boolean;
+  expires_at: string | null;
+  is_current: boolean;
 }
 
 export interface Person {

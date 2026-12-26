@@ -104,7 +104,7 @@ class CompanySettings(SingletonModel):
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(12)]
     )
     employee_document_upload_enabled = models.BooleanField(default=False)
-    deactivate_user_on_exit = models.BooleanField(default=False)
+    deactivate_user_on_exit = models.BooleanField(default=True, help_text="Recommended: disable the sign-in on exit.")
     max_upload_size_mb = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(50)]
     )

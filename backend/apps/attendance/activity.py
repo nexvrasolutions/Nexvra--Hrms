@@ -190,6 +190,9 @@ def reconcile_all(now=None):
     cs = CompanySettings.get_solo()
     now = now or timezone.now()
     meetings_ended = settle_meetings(now)
+    from apps.tasks.timing import close_stale
+
+    close_stale(now)
     ids = set(
         AttendanceRecord.objects.filter(
             check_in__isnull=False, check_out__isnull=True, last_activity_at__isnull=False

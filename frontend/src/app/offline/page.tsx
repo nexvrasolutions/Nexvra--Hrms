@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Offline" };
  */
 export default function OfflinePage() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-black px-space-md text-on-surface">
+    <main className="flex min-h-screen items-center justify-center bg-surface-container-lowest px-space-md text-on-surface">
       <div className="w-full max-w-md space-y-space-lg rounded-xl border border-surface-container-high bg-surface-container-low p-space-xl text-center">
         <div className="flex justify-center">
           <NexvraLogo height={56} />

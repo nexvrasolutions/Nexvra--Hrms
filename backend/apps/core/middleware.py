@@ -16,6 +16,7 @@ checks the work session out but never touches the login session.
 """
 
 from django.conf import settings
+from django.contrib.auth import logout
 from django.utils import timezone
 
 RENEWED_AT_KEY = "_renewed_at"
@@ -32,11 +33,30 @@ PASSIVE_PATHS = frozenset(
 )
 
 
+class DeviceSessionMiddleware:
+    """Ends the session of a device that was signed out elsewhere, or whose "remember this device"
+    period is over (see apps.accounts.devices). Runs before the view, so revocation is immediate."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from apps.accounts import devices
+
+        if devices.SESSION_KEY in request.session and request.user.is_authenticated:
+            device = devices.for_session(request)
+            if device is None or device.revoked_at or devices.period_over(device, timezone.now()):
+                logout(request)
+        return self.get_response(request)
+
+
 class SlidingSessionMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
+        from apps.accounts import devices
+
         response = self.get_response(request)
         user = getattr(request, "user", None)
         session = getattr(request, "session", None)
@@ -52,4 +72,5 @@ class SlidingSessionMiddleware:
                 # Marks the session modified: SessionMiddleware (outer) saves it with a fresh
                 # expiry (now + SESSION_COOKIE_AGE) and re-sends the cookie.
                 session[RENEWED_AT_KEY] = now
+                devices.touch(request)
         return response

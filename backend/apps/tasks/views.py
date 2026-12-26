@@ -5,14 +5,19 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from apps.core.permissions import HasPermission, scope_queryset
+from apps.audit import services as audit
+from apps.core.permissions import SCOPE_ALL, SCOPE_TEAM, HasPermission, get_scope
+from apps.employees import search as employee_search
 from apps.employees.serializers import employee_ref
 from apps.organization.models import CompanySettings
 
+from . import history as task_history
 from . import peer_requests, rules, services
-from .models import Task, TaskAssignmentRequest
+from .models import Task, TaskAssignmentRequest, TaskCategory
 from .serializers import (
+    TaskBulkCreateSerializer,
     TaskCancelSerializer,
+    TaskCategorySerializer,
     TaskCompleteSerializer,
     TaskCreateSerializer,
     TaskDetailSerializer,
@@ -20,6 +25,7 @@ from .serializers import (
     TaskRequestCreateSerializer,
     TaskRequestDecisionSerializer,
     TaskRequestSerializer,
+    TaskReviewSerializer,
     TaskSerializer,
     TaskUpdateSerializer,
 )
@@ -32,10 +38,12 @@ class TaskFilter(django_filters.FilterSet):
     created_from = django_filters.DateFilter(field_name="created_at", lookup_expr="date__gte")
     created_to = django_filters.DateFilter(field_name="created_at", lookup_expr="date__lte")
     mine = django_filters.BooleanFilter(method="filter_mine")
+    team = django_filters.BooleanFilter(method="filter_team", help_text="Tasks of your direct reports.")
+    assigned_by_me = django_filters.BooleanFilter(method="filter_assigned_by_me")
 
     class Meta:
         model = Task
-        fields = ["priority", "assigned_to", "requires_response"]
+        fields = ["priority", "assigned_to", "requires_response", "category", "complexity", "review_status"]
 
     def filter_status(self, queryset, name, value):
         now = CompanySettings.get_solo().now()
@@ -45,6 +53,11 @@ class TaskFilter(django_filters.FilterSet):
             return queryset.filter(overdue_q)
         if value == "OPEN":
             return queryset.filter(open_q)
+        if value == "TO_VALIDATE":  # colleagues' finished tasks that this person may review
+            user = self.request.user
+            return queryset.filter(status=Task.Status.COMPLETED, needs_validation=True, review_status="").exclude(
+                assigned_to__user=user
+            ).exclude(assigned_by=user)
         if value in Task.Status.values:
             return queryset.filter(status=value)
         return queryset.none()
@@ -52,6 +65,12 @@ class TaskFilter(django_filters.FilterSet):
     def filter_mine(self, queryset, name, value):
         user = self.request.user
         return queryset.filter(assigned_to__user=user) if value else queryset.exclude(assigned_to__user=user)
+
+    def filter_team(self, queryset, name, value):
+        return queryset.filter(assigned_to__manager__user=self.request.user) if value else queryset
+
+    def filter_assigned_by_me(self, queryset, name, value):
+        return queryset.filter(assigned_by=self.request.user) if value else queryset
 
 
 class TaskViewSet(
@@ -62,8 +81,9 @@ class TaskViewSet(
     viewsets.GenericViewSet,
 ):
     """Employees see the tasks assigned to them; managers also their direct reports' tasks
-    (tasks.view_team); HR / Super Admin see all (tasks.view_all). Objects outside that scope
-    return 404. Assignee-only and manager-only actions are re-checked in the services."""
+    (tasks.view_team); HR / Super Admin see all (tasks.view_all). Everybody also sees the tasks
+    they assigned. Objects outside that scope return 404. Who may do what with a task is checked
+    again in the services."""
 
     permission_classes = [HasPermission]
     required_permissions = {
@@ -73,11 +93,18 @@ class TaskViewSet(
         "start": (),
         "respond": (),
         "complete": (),
-        "create": ("tasks.manage",),
-        "update": ("tasks.manage",),
-        "partial_update": ("tasks.manage",),
-        "cancel": ("tasks.manage",),
-        "remind": ("tasks.manage",),
+        "pause": (),
+        "resume": (),
+        "review": ("tasks.manage", "tasks.approve_team"),
+        "history": (),
+        "create": ("tasks.assign", "tasks.manage"),
+        "bulk": ("tasks.assign", "tasks.manage"),
+        "assignees": ("tasks.assign", "tasks.manage"),
+        # Which task: HR any, others only the ones they assigned (services.manageable_by).
+        "update": ("tasks.assign", "tasks.manage"),
+        "partial_update": ("tasks.assign", "tasks.manage"),
+        "cancel": ("tasks.assign", "tasks.manage"),
+        "remind": ("tasks.assign", "tasks.manage"),
         "lookup": ("tasks.manage",),
     }
     filterset_class = TaskFilter
@@ -87,10 +114,28 @@ class TaskViewSet(
     lookup_value_regex = r"\d+"
 
     def get_queryset(self):
-        qs = Task.objects.select_related("assigned_to__user", "assigned_by")
+        qs = Task.objects.select_related(
+            "assigned_to__user", "assigned_to__manager", "assigned_to__department",
+            "assigned_by__employee__department", "category", "reviewed_by", "source_request",
+        )
         if self.action == "retrieve":
             qs = qs.prefetch_related("responses__author")
-        return scope_queryset(qs, self.request.user, "tasks", employee_path="assigned_to")
+        user = self.request.user
+        if get_scope(user, "tasks") == SCOPE_ALL:
+            return qs
+        visible = Q(assigned_to__user=user) | Q(assigned_by=user)
+        if get_scope(user, "tasks") == SCOPE_TEAM:
+            visible |= Q(assigned_to__manager__user=user)
+        return qs.filter(visible)
+
+    def get_throttles(self):
+        scope = {"assignees": "search"}.get(self.action)
+        if self.action in ("create", "bulk", "remind") and not self.request.user.has_permission("tasks.manage"):
+            scope = "task_assign"  # one colleague cannot flood another
+        if scope:
+            self.throttle_scope = scope
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
 
     def get_serializer_class(self):
         return TaskDetailSerializer if self.action == "retrieve" else TaskSerializer
@@ -104,6 +149,37 @@ class TaskViewSet(
         ser.is_valid(raise_exception=True)
         task = services.create(request, ser.validated_data)
         return self._detail(task, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"])
+    def bulk(self, request):
+        """Assign 1-25 tasks to one employee in one transaction: all are saved, or none."""
+        ser = TaskBulkCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        employee, tasks = services.create_many(request, ser.validated_data)
+        saved = self.get_queryset().filter(pk__in=[task.pk for task in tasks]).order_by("pk")
+        data = TaskSerializer(saved, many=True, context=self.get_serializer_context()).data
+        return Response(
+            {"employee": employee_ref(employee), "count": len(data), "tasks": data}, status=status.HTTP_201_CREATED
+        )
+
+    @action(detail=False, methods=["get"])
+    def assignees(self, request):
+        """Autocomplete for choosing who gets a task: name, Employee ID or department, company-wide.
+        Identity fields only, at most 20 people."""
+        people = employee_search.search_assignees(request.user, request.query_params.get("q", ""))
+        results = [
+            {
+                **employee_search.search_result(person),
+                "can_require_response": services.can_require_response(request.user, person),
+            }
+            for person in people
+        ]
+        return Response({"count": len(results), "limit": employee_search.MAX_RESULTS, "results": results})
+
+    @action(detail=True, methods=["get"])
+    def history(self, request, pk=None):
+        """What happened to this task, by whom and when (from the audit log)."""
+        return Response(task_history.of(request.user, self.get_object()))
 
     def update(self, request, *args, **kwargs):
         task = self.get_object()
@@ -138,6 +214,23 @@ class TaskViewSet(
         ser.is_valid(raise_exception=True)
         return self._detail(services.complete(request, self.get_object(), ser.validated_data.get("message", "")))
 
+    @action(detail=True, methods=["post"])
+    def pause(self, request, pk=None):
+        return self._detail(services.pause(request, self.get_object()))
+
+    @action(detail=True, methods=["post"])
+    def resume(self, request, pk=None):
+        return self._detail(services.resume(request, self.get_object()))
+
+    @action(detail=True, methods=["post"])
+    def review(self, request, pk=None):
+        ser = TaskReviewSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        return self._detail(services.review(
+            request, self.get_object(), data["outcome"], data.get("note", ""), data.get("complexity")
+        ))
+
     @action(detail=False, methods=["get"])
     def blocking(self, request):
         """Tasks that currently stop the caller from checking out (see apps/tasks/rules.py)."""
@@ -162,6 +255,33 @@ class TaskViewSet(
                 },
             }
         )
+
+
+class TaskCategoryViewSet(
+    mixins.ListModelMixin, mixins.CreateModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet
+):
+    """Task categories. Never deleted (tasks keep them): switch a category off instead."""
+
+    permission_classes = [HasPermission]
+    required_permissions = {
+        "list": (),
+        "create": ("tasks.manage",),
+        "update": ("tasks.manage",),
+        "partial_update": ("tasks.manage",),
+    }
+    serializer_class = TaskCategorySerializer
+    queryset = TaskCategory.objects.all()
+    filterset_fields = ["is_active"]
+
+    def perform_create(self, serializer):
+        category = serializer.save()
+        audit.record(self.request, "TASK_CATEGORY_CREATED", obj=category, metadata={"name": category.name})
+
+    def perform_update(self, serializer):
+        before = audit.snapshot(serializer.instance, ["name", "is_active"])
+        category = serializer.save()
+        audit.record(self.request, "TASK_CATEGORY_UPDATED", obj=category,
+                     changes=audit.diff(before, audit.snapshot(category, ["name", "is_active"])))
 
 
 class TaskRequestViewSet(

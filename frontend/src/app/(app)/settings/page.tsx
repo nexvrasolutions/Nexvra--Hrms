@@ -336,7 +336,7 @@ function PoliciesTab() {
             ))}
           </SelectField>
           <CheckboxField label="Employees can upload their own documents" checked={form.employee_document_upload_enabled} onChange={(e) => set("employee_document_upload_enabled", e.target.checked)} disabled={!edit} />
-          <CheckboxField label="Disable sign-in when an employee exits" checked={form.deactivate_user_on_exit} onChange={(e) => set("deactivate_user_on_exit", e.target.checked)} disabled={!edit} />
+          <CheckboxField label="Disable sign-in when an employee exits (recommended)" hint="Setting an employee to Exited disables the account and signs out every device. Attendance, leave, payroll, tasks and reports are kept." checked={form.deactivate_user_on_exit} onChange={(e) => set("deactivate_user_on_exit", e.target.checked)} disabled={!edit} />
         </div>
       </Card>
 

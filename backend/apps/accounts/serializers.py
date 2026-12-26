@@ -2,7 +2,7 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
 from . import usernames
-from .models import Permission, Role, User
+from .models import LoginDevice, Permission, Role, User
 
 
 class UsernameField(serializers.CharField):
@@ -57,6 +57,7 @@ class MeSerializer(serializers.ModelSerializer):
             "role",
             "permissions",
             "employee",
+            "theme",
         ]
 
     def get_permissions(self, user):
@@ -76,9 +77,37 @@ class MeSerializer(serializers.ModelSerializer):
         }
 
 
+class PreferencesSerializer(serializers.ModelSerializer):
+    """What a person may change about their own display. Always the caller's own account."""
+
+    class Meta:
+        model = User
+        fields = ["theme"]
+        extra_kwargs = {"theme": {"required": True}}
+
+
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(trim_whitespace=False, write_only=True)
+    remember_device = serializers.BooleanField(default=False)
+
+
+class ReauthenticateSerializer(serializers.Serializer):
+    password = serializers.CharField(trim_whitespace=False, write_only=True)
+
+
+class LoginDeviceSerializer(serializers.ModelSerializer):
+    """Never contains the credential, its hash or the public id."""
+
+    is_current = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LoginDevice
+        fields = ["id", "label", "ip_address", "created_at", "last_used_at", "remembered", "expires_at", "is_current"]
+        read_only_fields = fields
+
+    def get_is_current(self, device):
+        return device.pk == self.context.get("current")
 
 
 class ChangePasswordSerializer(serializers.Serializer):

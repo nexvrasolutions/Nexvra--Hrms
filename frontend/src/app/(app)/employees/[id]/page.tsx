@@ -4,6 +4,7 @@ import { ArrowLeft, FileText, Pencil } from "@/components/ui/icons";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { EmployeeProfile } from "@/components/employees/EmployeeProfile";
+import { StreakCard } from "@/components/performance/StreakCard";
 import { ButtonLink } from "@/components/ui/Button";
 import { ErrorState, Loading } from "@/components/ui/States";
 import { useAuth } from "@/lib/auth";
@@ -25,6 +26,7 @@ export default function EmployeeDetailPage() {
       ) : error || !data ? (
         <ErrorState error={error} onRetry={reload} />
       ) : (
+        <div className="space-y-6">
         <EmployeeProfile
           employee={data}
           onChange={reload}
@@ -44,6 +46,8 @@ export default function EmployeeDetailPage() {
             </>
           }
         />
+        <StreakCard employeeId={data.id} />
+        </div>
       )}
     </>
   );

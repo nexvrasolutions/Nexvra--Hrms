@@ -24,7 +24,10 @@ Base path: `/api/`. JSON in and out (multipart for uploads). All URLs end with `
 | POST | `login/` | public, CSRF, throttled | `{email, password}` → current user (same as `me`). Generic error on failure. |
 | POST | `logout/` | — | 204 |
 | GET | `me/` | — | `{id, email, username, full_name, role{code,name,level}, permissions[], employee{id, employee_code, ...}|null}` |
-| GET | `session/` | public | Always 200: `{authenticated, user}` where `user` has the same shape as `me` (or null). Used by the SPA on load. |
+| GET | `session/` | public | Always 200: `{authenticated, user}` where `user` has the same shape as `me` (or null). Used by the SPA on load. Also `remember_device_days`. Opens a new session for a remembered device. `login/` accepts `remember_device`. |
+| GET, POST | `devices/`, `devices/{id}/revoke/`, `devices/revoke-others/` | — (own devices) | `[{id, label, ip_address, created_at, last_used_at, remembered, expires_at, is_current}]`. Administrators: `/api/users/{id}/devices/` and `/api/users/{id}/devices/{device_id}/revoke/` (`users.manage`) |
+| POST | `reauthenticate/` | — | `{password}`. Sensitive changes answer 403 `reauthentication_required` until the password was typed in the last 15 minutes. See [remember-device.md](remember-device.md) |
+| GET, PATCH | `preferences/` | — (own account) | `{theme: "light" \| "dark" \| "system"}`; `me` / `session` also return `theme` |
 | POST | `change-password/` | — | `{current_password, new_password}` |
 | POST | `password-reset/` | public, throttled | `{email}`. Always 200 (no enumeration). Emails a link to `FRONTEND_URL/reset-password?uid=&token=` |
 | POST | `password-reset/confirm/` | public, throttled | `{uid, token, new_password}` |
@@ -66,10 +69,10 @@ Policy categories: `WORKING_HOURS`, `ATTENDANCE`, `BREAKS`, `LEAVE`, `HOLIDAYS`,
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `` | — (scoped: own / team / all) | Filters: `department`, `designation`, `employment_status`, `employment_type`, `manager`; search code/name/email |
+| GET | `` | — (scoped: own / team / all) | Everybody also sees the tasks they assigned (without working time and quality review). Filters: `mine`, `team`, `assigned_by_me`, `department`, `designation`, `employment_status`, `employment_type`, `manager`; search code/name/email |
 | GET | `{id}/` | — (scoped) | Confidential fields (`phone`, `address`, emergency contact, `exit_date`, `role`, `is_active`) only for yourself and `employees.view_all` |
 | POST | `` | `employees.manage` | Creates the login account too: `{email, username?, first_name, last_name, role?=EMPLOYEE, initial_password?, employee_code, joining_date, employment_type, department?, designation?, manager?, employment_status?, exit_date?, phone?, address?, emergency_contact_*}` |
-| PATCH/PUT | `{id}/` | `employees.manage` | Same fields (no `initial_password`); `is_active` allowed. Escalation guards apply. `EXITED` requires `exit_date`. |
+| PATCH/PUT | `{id}/` | `employees.manage` | Same fields (no `initial_password`); `is_active` allowed. Escalation guards apply. `EXITED` requires `exit_date`, disables the account (setting `deactivate_user_on_exit`, default on) and signs out every device; not possible for yourself. |
 | DELETE | `{id}/` | — | 405: employees are never deleted (set `EXITED`) |
 | GET/PATCH | `me/` | — | Self-service PATCH limited to `phone`, `address`, `emergency_contact_name/phone/relation` |
 | GET | `search/?q=` | `employees.search` (all roles) | Department-scoped autocomplete for picking a colleague: only people in **your own** department (from your employee record, never a parameter), 20 results, ranked by prefix match on name / @username / Employee ID. Minimal card: `id, full_name, employee_code, username, designation, department, photo_url`. Empty result — not an error — when you have no department. |
@@ -161,10 +164,16 @@ Categories: `OFFER_LETTER, APPOINTMENT_LETTER, CERTIFICATE, ID_DOCUMENT, PAYSLIP
 | GET | `` | — (scoped: own / team via `tasks.view_team` / all via `tasks.view_all`) | Filters: `status` (`PENDING`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, plus `OPEN` and derived `OVERDUE`), `priority`, `assigned_to`, `requires_response`, `mine`, `due_from`/`due_to`, `created_from`/`created_to`; search title / Employee ID / username / name |
 | GET | `{id}/` | — (scoped) | Includes `responses[]` |
 | GET | `lookup/?employee_code=` **or** `?username=` | `tasks.manage` | Confirms who an identifier refers to (exactly one identifier) |
-| POST | `` | `tasks.manage` | `{employee_code` **or** `username, title, description?, priority?, due_date?, requires_response?=true}`. Stored against the internal employee id. Not to yourself. Notifies the assignee. |
-| PATCH | `{id}/` | `tasks.manage` | `title, description, priority, due_date, requires_response` only (open tasks). The assignee can't be changed. |
-| POST | `{id}/cancel/` `{reason?}`, `{id}/remind/` | `tasks.manage` | Open tasks only; not tasks assigned to yourself (Super Admin excepted) |
+| GET | `assignees/?q=` | `tasks.assign` / `tasks.manage` | Autocomplete over every department: name, @username, Employee ID, department. Max 20, identity fields plus `can_require_response`. |
+| POST | `` | `tasks.assign` / `tasks.manage` | `{employee_id` **or** `employee_code` **or** `username, title, description?, category?, complexity?, priority?, start_date?, due_date?, requires_response?}`. Not to yourself. Notifies the assignee. `requires_response` (blocks check-out) only for HR and the assignee's own manager. |
+| POST | `bulk/` | same | `{employee_id, tasks: [1-25 of the fields above]}` → 201 `{employee, count, tasks}`. All are saved, or none: 400 has `fields.tasks`, one entry per row, `{}` = fine. Same title + deadline as another row or an open task of this employee is refused. |
+| GET | `{id}/history/` | whoever can see the task | Who did what and when (from the audit log) |
+| PATCH | `{id}/` | `tasks.manage`, or the person who assigned it | `title, description, priority, due_date, requires_response` only (open tasks). The assignee can't be changed. |
+| POST | `{id}/cancel/` `{reason?}`, `{id}/remind/` | `tasks.manage`, or the person who assigned it | Open tasks only; not tasks assigned to yourself (Super Admin excepted) |
 | POST | `{id}/start/`, `{id}/respond/` `{message}`, `{id}/complete/` `{message?}` | — (assignee only, else 403) | Completing a `requires_response` task needs a response first |
+| POST | `{id}/pause/`, `{id}/resume/` | — (assignee only) | Stop / start the work timer. `resume/` answers 409 when not checked in or in overtime. |
+| POST | `{id}/review/` `{outcome: APPROVED \| NEEDS_IMPROVEMENT, note?, complexity?}` | assignee's manager, or `tasks.manage`; never your own task, nor one you assigned as a colleague | Completed tasks only; audited. For a task with `needs_validation` the `complexity` is required, and so is a `note` to approve when `exchanged_tasks` > 0. `status=TO_VALIDATE` lists the tasks waiting for you |
+| GET, POST, PATCH | `categories/`, `categories/{id}/` | read: — ; write: `tasks.manage` | `{name, is_active}`. Tasks accept `category` and `complexity` (`LOW`, `MEDIUM`, `HIGH`) on create and edit; the detail has `work_time{status, seconds, started_at, running}`. |
 | GET | `blocking/` | — | Your tasks that currently block checkout: `{exempt, count, results}` |
 
 ### Peer task requests — `/api/tasks/requests/`
@@ -226,6 +235,20 @@ Types: `TASK_REQUEST_CREATED, TASK_REQUEST_APPROVED, TASK_REQUEST_REJECTED, TASK
 | GET | `reports/payroll-summary/?run=` | `payroll.view_all` | Totals and by-department |
 
 Add `?export=csv` to any report for a CSV download (spreadsheet-formula injection is neutralised).
+
+## Performance — `/api/performance/`
+
+Rules and definitions: [performance.md](performance.md). MONITOR = `performance.view_team` or `performance.view_all`; results are always limited to the caller's scope.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `overview/` | MONITOR | `year, month` or `date_from, date_to` (≤ 366 days); `department, designation, employee, category`; `granularity=day\|week\|month` |
+| GET | `trends/` | MONITOR | `year, month, months` (2 to 12) + people filters |
+| GET | `monthly/` | MONITOR | `year, month, department, designation, employee`; `export=pdf\|xlsx` for a file (audited) |
+| POST | `monthly/recalculate/` | `performance.manage` | `{year, month, employee?}`; finished months only, else 409 |
+| GET | `me/`, `employees/{id}/` | own, or in scope (else 404) | Monitoring sheet for `year, month`; also `.../streak/`, `.../day/?date=`, `.../report/?export=pdf\|xlsx` |
+| GET | `categories/` | MONITOR | Badges with criteria, available figures, score weights |
+| POST, PATCH | `categories/`, `categories/{id}/` | `performance.manage` | `{name, description, criteria[{metric, op, value}], is_active}` |
 
 ## Audit log — `/api/audit-logs/`
 

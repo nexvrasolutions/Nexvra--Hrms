@@ -46,7 +46,7 @@ Columns: **Req**, **Source**, **DB impact**, **UI impact**, **API impact**, **Pe
 | Password hashing | Django PBKDF2 (default hasher) | — | — | — | Never store plain-text passwords | — |
 | Session/token strategy | Django sessions table | Cookies handled by the browser | CSRF endpoint `GET /api/auth/csrf/` | — | HttpOnly session cookie + CSRF token (see architecture.md) | — |
 | Password reset | Stateless signed tokens (no table) | Forgot / reset pages | `POST /api/auth/password-reset/`, `POST /api/auth/password-reset/confirm/`, `POST /api/auth/change-password/` | Public reset request; the response never reveals whether an email exists | Token expiry uses Django `PASSWORD_RESET_TIMEOUT` (env-configurable) | Email provider: NOT SPECIFIED — CONFIGURABLE (SMTP env vars; console backend in dev) |
-| Account status | `User.is_active`, `Employee.employment_status` | Status badges | Admin can activate/deactivate | `users.manage` / `employees.manage` | Inactive users cannot log in. Existing sessions are rejected on their next request. | Whether exit automatically deactivates the login: NOT SPECIFIED — CONFIGURABLE (`deactivate_user_on_exit`, default off) |
+| Account status | `User.is_active`, `Employee.employment_status` | Status badges | Admin can activate/deactivate | `users.manage` / `employees.manage` | Inactive users cannot log in. Existing sessions are rejected on their next request. | Whether exit automatically deactivates the login: CONFIGURABLE (`deactivate_user_on_exit`, default on since 2026-12-26) |
 | Password policy | — | Error messages | Validation errors | — | Django's default validators (minimum length 8, not common, not numeric, not similar to email) | Company-specific password rules: NOT SPECIFIED. Technical defaults are used. |
 
 ### 2.2 Company & Settings (BRIEF §6, §9)
@@ -180,7 +180,7 @@ Stored in `CompanySettings`. An empty value means the dependent rule is **not ap
 | `self_attendance_enabled` | bool | — (technical default **on**, so the check-in feature works) | Attendance |
 | `leave_year_start_month` | 1–12 | Calendar year (January) | Leave balances |
 | `employee_document_upload_enabled` | bool | — (default **off**, the secure default) | Documents |
-| `deactivate_user_on_exit` | bool | — (default **off**) | Employees |
+| `deactivate_user_on_exit` | bool | default **on** (owner decision, 2026-12-26) | Employees |
 | `max_upload_size_mb` | int | 10 MB technical limit | Documents, photos |
 
 ## 4. Open questions for Nexvra HR

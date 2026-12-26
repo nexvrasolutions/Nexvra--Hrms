@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-// UX convenience only: send visitors without a session cookie to /login.
+// UX convenience only: send visitors without a session or device cookie to /login.
 // Real authorization happens in Django on every API call.
 const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/offline"];
 
@@ -17,7 +17,8 @@ export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((p) => pathname.startsWith(p))) return NextResponse.next();
   if (PWA_ASSETS.test(pathname)) return NextResponse.next();
-  if (!req.cookies.has("nexvra_session")) {
+  // A remembered device has no session yet after a long break: the app opens one when it loads.
+  if (!req.cookies.has("nexvra_session") && !req.cookies.has("nexvra_device")) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     url.search = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;

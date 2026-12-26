@@ -127,7 +127,38 @@ The flow tests create uniquely named `e2e-*` / `ui-*@example.test` employees and
 
 New E2E flows create their own uniquely named employees through the HR API, so they can run any number of times per day.
 
-## Latest results (2026-12-24, release 5: PWA, browser push, department search, peer task requests)
+## Latest run: fair scores and employee exit (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 611 passed, run in two parallel parts; `ruff` clean; no missing migrations |
+| Frontend Vitest | 283 passed (38 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 97 passed (30 api + 67 ui), no 5xx answers. The two push tests need `VAPID_*` keys on the test server: they failed in the first run without keys and passed when repeated with throwaway keys |
+| Migrations on a copy of the local database | applied, rolled back (tasks 0005, organization 0008) and applied again; accounts, attendance and tasks unchanged |
+
+New: `apps/performance/tests/test_integrity.py`, exit tests in `apps/employees/tests/test_employees.py`, two flows in `tests/e2e/ui/performance.spec.ts`.
+
+## Earlier run: task assignment and remembered devices (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 599 passed, run in two parallel parts |
+| Frontend Vitest | 281 passed (38 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 95 passed (30 api + 65 ui), no 5xx answers from the backend |
+
+## Latest results (2026-12-26, performance, monthly reports, badges, streaks, theme per account)
+
+| Suite | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 538 passed |
+| Frontend Vitest | 274 passed (36 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 91 passed (api + ui), no 5xx answers from the backend |
+
+New files: `apps/performance/tests`, `apps/tasks/tests/test_task_timing.py`, `apps/accounts/tests/test_theme.py`, `components/performance/performance.test.tsx`, `components/layout/ThemeSync.test.tsx`, `tests/e2e/api/performance.spec.ts`, `tests/e2e/ui/performance.spec.ts`. Set `SHOTS=<folder>` to save screenshots of the new screens.
+
+Task assignment and devices (2026-12-26): `apps/tasks/tests/test_assignment.py`, `apps/accounts/tests/test_devices.py`, `components/tasks/AssignTaskModal.test.tsx`, `components/layout/ReauthDialog.test.tsx`, `components/employees/DevicesCard.test.tsx`, `tests/e2e/ui/task-assignment.spec.ts`, `tests/e2e/ui/devices.spec.ts`.
+
+## Previous results (2026-12-24, release 5: PWA, browser push, department search, peer task requests)
 
 | Suite | Result |
 |---|---|

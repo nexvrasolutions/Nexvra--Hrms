@@ -2,7 +2,10 @@
 
 import { KeyRound, Pencil } from "@/components/ui/icons";
 import { useState, type FormEvent } from "react";
+import { AppearanceCard } from "@/components/employees/AppearanceCard";
+import { DevicesCard } from "@/components/employees/DevicesCard";
 import { EmployeeProfile } from "@/components/employees/EmployeeProfile";
+import { StreakCard } from "@/components/performance/StreakCard";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { TextAreaField, TextField } from "@/components/ui/Field";
 import { Modal, useToast } from "@/components/ui/Overlay";
@@ -64,6 +67,11 @@ export default function ProfilePage() {
           </>
         }
       />
+      <div className="mt-6 space-y-6">
+        <StreakCard employeeId={data.id} />
+        <AppearanceCard />
+        <DevicesCard />
+      </div>
       <p className="mt-4 text-xs text-on-surface-variant">
         To change your name, email, department or other employment details, contact HR.
       </p>

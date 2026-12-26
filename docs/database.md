@@ -31,7 +31,7 @@ User ──< Notification            AuditLog (actor → User, SET_NULL)        
 |---|---|---|
 | `Permission` | `codename`, `description` | `codename` unique |
 | `Role` | `code`, `name`, `level`, `is_system`, `permissions` (M2M) | `code`, `name` unique |
-| `User` | `email` (login), `username` (public @handle, lower-case, generated from the email when not given), `first_name`, `last_name`, `role` FK (PROTECT), `is_active`, `is_staff`, `password` (PBKDF2 hash), `last_login`, `date_joined` | `email` unique + `UniqueConstraint(Lower(email))`; emails are stored lower-case; `username` unique |
+| `User` | `email` (login), `username` (public @handle, lower-case, generated from the email when not given), `first_name`, `last_name`, `role` FK (PROTECT), `is_active`, `is_staff`, `password` (PBKDF2 hash), `theme` (light/dark/system), `last_login`, `date_joined` | `email` unique + `UniqueConstraint(Lower(email))`; emails are stored lower-case; `username` unique |
 
 ### organization
 | Model | Key fields | Constraints |
@@ -97,6 +97,9 @@ Payslip totals and item names are deliberate snapshots, so a finalized payslip n
 | Model | Key fields | Constraints |
 |---|---|---|
 | `Task` | `title`, `description`, `assigned_by` (User, SET_NULL), `assigned_to` (Employee, PROTECT, internal id), `priority`, `due_date`, `requires_response`, `status` (PENDING/IN_PROGRESS/COMPLETED/CANCELLED), `acknowledged_at`, `response`, `responded_at`, `completed_at`, `cancelled_at`, `cancelled_by`, `cancel_reason`, timestamps | `CHECK` completed ⇒ `completed_at`, cancelled ⇒ `cancelled_at`; indexes (`assigned_to`, `status`), (`status`, `due_date`). OVERDUE is derived, not stored. |
+| `Task` (performance) | `category` (PROTECT), `complexity`, `review_status`, `review_note`, `reviewed_by`, `reviewed_at`, `time_tracked`, `needs_validation` | index (`assigned_to`, `completed_at`) |
+| `TaskCategory` | `name`, `is_active` | `name` unique |
+| `TaskTimeEntry` | `task`, `employee`, `started_at`, `ended_at`, `end_reason` | at most one running entry per task |
 | `TaskResponse` | `task`, `author`, `message`, `created_at` | ordered by time |
 
 ### messaging
@@ -106,6 +109,13 @@ Payslip totals and item names are deliberate snapshots, so a finalized payslip n
 | `ConversationParticipant` | `conversation`, `user`, `role` (OWNER/MEMBER), `last_read_message_id` (seen watermark), `last_delivered_message_id` (delivery watermark), `joined_at` | unique (`conversation`, `user`); index (`user`, `conversation`) |
 | `Message` | `conversation`, `sender` (SET_NULL), `body`, `created_at` | index (`conversation`, `id`) |
 | `MessageAttachment` | `message`, `uploaded_by`, `file` (random name, private storage `message_files/`), `original_filename`, `content_type`, `size`, `created_at` | — |
+
+### performance
+| Model | Key fields | Constraints |
+|---|---|---|
+| `BadgeCategory` | `code`, `name`, `description`, `criteria` (JSON), `is_active` | `code`, `name` unique; six rows seeded by `0002` |
+| `MonthlyReport` | `employee`, `year`, `month`, `data` (JSON snapshot), `score`, `department`, `designation`, `generated_at`, `generated_by` | unique (`employee`, `year`, `month`) |
+| `BadgeAward` | `employee`, `category`, `year`, `month`, `evidence` (JSON), `awarded_at`, `revoked_at` | one per employee, category and month |
 
 ### notifications / audit
 | Model | Key fields | Constraints |
@@ -120,6 +130,8 @@ Migrations added on 2026-10-05 (release 4): `attendance.0005_meetings_resume_wor
 Migration added on 2026-12-26: `organization.0007_inactivity_check_out_off` (default of `inactivity_timeout_minutes` 30 → empty, and the stored setting cleared once; attendance records are not touched) and `attendance.0008_overtime_day_end_cutoff` (choices only: `end_reason` DAY_END_CUTOFF).
 
 Migrations added on 2026-10-09 (release 5): `messaging.0002_groups_and_read_receipts` (`Conversation.kind`/`name`, `pair_key` nullable for groups with a kind check, `ConversationParticipant.role` and `last_delivered_message_id`, backfilled from the read watermark), `notifications.0005_group_security_break_types` (choices only). Additive; existing conversations become DIRECT.
+
+Migrations added on 2026-12-26 (second set): `accounts.0012_logindevice` (new table `LoginDevice`: signed-in devices, hashed credential of remembered ones, end and reason), `accounts.0013_sync_rbac_task_assign` (permission `tasks.assign` for all four roles), `security.0002_logindevice` (choices only). Additive; no existing row is changed.
 
 Migrations added on 2026-10-03 (first set): `organization.0003_break_allowance_and_policies` (new nullable column + `Policy` table; no data changes) and `accounts.0005_sync_rbac_policies` (adds the `policies.manage` permission to HR Admin and Super Admin).
 

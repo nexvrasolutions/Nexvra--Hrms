@@ -10,7 +10,9 @@ interface AuthState {
   loading: boolean;
   /** Set when the session could not be checked (e.g. server unreachable), not for "logged out". */
   error: ApiError | null;
-  login: (email: string, password: string) => Promise<Me>;
+  /** How long "Remember this device" lasts (company policy); 0 = not offered. */
+  rememberDays: number;
+  login: (email: string, password: string, rememberDevice?: boolean) => Promise<Me>;
   /** Ends the session on the server. Throws (and stays signed in) when the server could not end it. */
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -25,6 +27,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
 
+  const [rememberDays, setRememberDays] = useState(0);
+
   const signedIn = useRef(false);
   signedIn.current = me !== null;
   /** Changes on every sign-in / sign-out, so an answer from before it is not applied after it. */
@@ -34,7 +38,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     const started = epoch.current;
     try {
-      const session = await api<{ authenticated: boolean; user: Me | null }>("/api/auth/session/");
+      const session = await api<{ authenticated: boolean; user: Me | null; remember_device_days?: number }>("/api/auth/session/");
+      setRememberDays(session.remember_device_days ?? 0);
       if (started !== epoch.current) return;
       setMe(session.user);
       setError(null);
@@ -65,9 +70,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, rememberDevice = false) => {
     await ensureCsrf();
-    const user = await api<Me>("/api/auth/login/", { body: { email, password } });
+    const user = await api<Me>("/api/auth/login/", { body: { email, password, remember_device: rememberDevice } });
     epoch.current += 1;
     setMe(user);
     setError(null);
@@ -90,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const can = useCallback((...anyOf: string[]) => !!me && anyOf.some((p) => me.permissions.includes(p)), [me]);
 
   return (
-    <AuthContext.Provider value={{ me, loading, error, login, logout, refresh, can }}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={{ me, loading, error, rememberDays, login, logout, refresh, can }}>{children}</AuthContext.Provider>
   );
 }
 

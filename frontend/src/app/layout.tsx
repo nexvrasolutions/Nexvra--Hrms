@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { InstallPrompt } from "@/components/pwa/InstallPrompt";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
+import { ReauthDialog } from "@/components/layout/ReauthDialog";
+import { ThemeSync } from "@/components/layout/ThemeSync";
 import { ToastProvider } from "@/components/ui/Overlay";
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
@@ -37,6 +39,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ThemeProvider>
           <AuthProvider>
             <ToastProvider>
+              <ThemeSync />
+              <ReauthDialog />
               {children}
               {/* Offline app-shell caching + safe update prompt (never swaps assets mid-page). */}
               <ServiceWorkerRegistrar />

@@ -8,8 +8,9 @@ Who can do what:
 |---|---|---|---|---|
 | Breaks and overtime (own) | ✓ | ✓ | ✓ | ✓ |
 | View breaks, overtime and sync log of others | everyone | everyone | direct reports | — |
-| Assign, edit, remind and cancel tasks | ✓ | ✓ | — | — |
-| View tasks | all | all | own + direct reports | own |
+| Assign tasks to anybody in the company | ✓ | ✓ | ✓ | ✓ |
+| Edit, remind and cancel tasks | ✓ | ✓ | tasks they assigned | tasks they assigned |
+| View tasks | all | all | own, direct reports, assigned by them | own, assigned by them |
 | Respond to and complete own tasks | ✓ | ✓ | ✓ | ✓ |
 | Blocked at checkout by unanswered tasks | **never** | yes | yes | yes |
 | Private messages and file sharing | ✓ | ✓ | ✓ | ✓ |
@@ -186,19 +187,25 @@ On wide screens the actions sit in the top-right header. Below 1280 px they coll
 
 ## 3. Tasks
 
-HR (anyone with `tasks.manage`) assigns a task to **one** employee, identified by **either**:
+Everyone with `tasks.assign` (all four roles by default) can give tasks to any current employee, in every department. A Super Admin can take the permission away from a role under **Users & roles**; the older **Request a task** flow (the colleague's manager approves first) stays available.
 
-- the Employee ID (e.g. `EMP-1024`), or
-- the username (e.g. `@vishak`).
+**Assign tasks** dialog:
 
-The server resolves the identifier, refuses unknown, exited, inactive or self assignees, and stores the **internal employee id** as the relationship. Changing someone's username later never detaches their tasks. In the UI, HR presses **Find** first and sees who the identifier refers to before assigning.
+1. Type a name, Employee ID or department and choose the employee (mouse, or arrow keys and Enter). The server searches all departments and returns at most 20 people.
+2. Fill in one or more tasks, each with its own title, description, category, complexity, priority, start and deadline. **Add task** adds a row, **Remove** deletes one (25 at most).
+3. **Assign all** saves everything in one database transaction. If one task is wrong, nothing is saved and the wrong rows are marked.
+4. Continue with **Same tasks, another employee** or **Assign another employee**. Somebody already chosen in this dialog can't be chosen again.
+
+A task with the same title and deadline as a task that is still open for that employee is refused, so a double click or a retry never creates it twice. The employee gets one notification per batch. The relationship is stored as the **internal employee id**; exited, inactive or self assignees are refused.
+
+Only HR and the employee's own manager can make a task block the check-out (`requires_response`). A colleague who assigned a task sees its progress and responses, but not the recorded working time or the quality review. **Show history** in the task lists who did what and when.
 
 | Field | Notes |
 |---|---|
-| title, description, priority (LOW/MEDIUM/HIGH/URGENT), due date | Editable by HR while the task is open |
+| title, description, priority (LOW/MEDIUM/HIGH/URGENT), due date | Editable by HR, or by the person who assigned it, while the task is open |
 | assigned_by, assigned_to | Set by the server; can't be changed by any edit |
 | status | `PENDING → IN_PROGRESS → COMPLETED`, or `CANCELLED` (by HR). **OVERDUE** is derived: an open task whose due date has passed (`display_status`). It is always correct, so no background job is needed. |
-| requires_response | When true (the default), the employee must respond before they can check out |
+| requires_response | When true (the default for HR and the employee's manager), the employee must respond before they can check out |
 | acknowledged_at, response, responded_at, completed_at, cancelled_at | Timestamps of each step. The full response history is kept in `TaskResponse`. |
 
 The employee can:
@@ -211,7 +218,7 @@ The employee can't edit, reassign or cancel a task. HR can't respond on the empl
 
 Notifications:
 
-- task assigned: "@vishak, HR assigned you a new task", with the Employee ID in the message;
+- task assigned: "@vishak, HR assigned you a new task" (a colleague is named by @username), with the Employee ID in the message;
 - reminder (sent by HR);
 - response and completion (to whoever assigned the task);
 - cancellation (to the employee).

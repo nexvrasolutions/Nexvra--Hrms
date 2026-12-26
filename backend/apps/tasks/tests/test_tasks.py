@@ -71,10 +71,9 @@ def test_lookup_requires_exactly_one_identifier_and_valid_employee(org, client_f
     assert found.data["looked_up_by"] == "username"
 
 
-def test_only_task_managers_can_create_lookup_cancel(org, client_for):
+def test_only_task_managers_can_look_up_by_code(org, client_for):
     for who in ("alice", "manager"):
         client = client_for(org[who])
-        assert create(client, employee_code=org["bob"].employee_code).status_code == 403
         assert client.get("/api/tasks/lookup/", {"employee_code": org["bob"].employee_code}).status_code == 403
     assert create(client_for(org["super_admin"]), employee_code=org["bob"].employee_code).status_code == 201
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { THEME_KEY, type ThemePreference } from "./theme-script";
 
@@ -29,20 +29,42 @@ export function applyTheme(preference: ThemePreference) {
 interface ThemeValue {
   preference: ThemePreference;
   dark: boolean;
+  /** The person chose a theme: applied at once, and saved to their account when signed in. */
   setPreference: (p: ThemePreference) => void;
+  /** Shows a theme without saving it to the account (null = forget it, follow the device). */
+  showPreference: (p: ThemePreference | null) => void;
+  /** Called with every choice (ThemeSync saves it to the account). */
+  onChoose: (listener: ((p: ThemePreference) => void) | null) => void;
 }
 
-const ThemeContext = createContext<ThemeValue>({ preference: "system", dark: true, setPreference: () => undefined });
+const ThemeContext = createContext<ThemeValue>({
+  preference: "system",
+  dark: true,
+  setPreference: () => undefined,
+  showPreference: () => undefined,
+  onChoose: () => undefined,
+});
 
-/** Light / dark / follow-the-system theme, remembered per browser. */
+/**
+ * Light / dark / follow-the-system theme. The account holds the choice (see ThemeSync); this
+ * browser keeps a copy of the signed-in person's theme so pages open in it without a flash.
+ */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [preference, setPref] = useState<ThemePreference>("system");
   const [dark, setDark] = useState(true);
+  const listener = useRef<((p: ThemePreference) => void) | null>(null);
 
   useEffect(() => {
-    const initial = readPreference();
-    setPref(initial);
-    setDark(applyTheme(initial));
+    const read = () => {
+      const saved = readPreference();
+      setPref(saved);
+      setDark(applyTheme(saved));
+    };
+    read();
+    // Another tab changed the theme or signed out.
+    const onStorage = (e: StorageEvent) => (e.key === THEME_KEY || e.key === null) && read();
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // Follow OS changes while the preference is "system".
@@ -54,17 +76,34 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener?.("change", onChange);
   }, [preference]);
 
-  const setPreference = useCallback((p: ThemePreference) => {
+  const showPreference = useCallback((p: ThemePreference | null) => {
     try {
-      window.localStorage.setItem(THEME_KEY, p);
+      if (p === null) window.localStorage.removeItem(THEME_KEY);
+      else window.localStorage.setItem(THEME_KEY, p);
     } catch {
-      // Storage blocked: the choice applies to this page view only.
+      // Storage blocked: the theme applies to this page view only.
     }
-    setPref(p);
-    setDark(applyTheme(p));
+    setPref(p ?? "system");
+    setDark(applyTheme(p ?? "system"));
   }, []);
 
-  return <ThemeContext.Provider value={{ preference, dark, setPreference }}>{children}</ThemeContext.Provider>;
+  const setPreference = useCallback(
+    (p: ThemePreference) => {
+      showPreference(p);
+      listener.current?.(p);
+    },
+    [showPreference],
+  );
+
+  const onChoose = useCallback((next: ((p: ThemePreference) => void) | null) => {
+    listener.current = next;
+  }, []);
+
+  return (
+    <ThemeContext.Provider value={{ preference, dark, setPreference, showPreference, onChoose }}>
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
 export const useTheme = () => useContext(ThemeContext);

@@ -338,6 +338,14 @@ def _resume(
     return record
 
 
+def stop_task_timers(employee, at, started_by=None):
+    """Task time is only recorded during working time (see apps/tasks/timing.py)."""
+    from apps.tasks import timing
+    from apps.tasks.models import TaskTimeEntry
+
+    timing.close_all(employee, at, TaskTimeEntry.EndReason.CHECKOUT, started_by)
+
+
 @transaction.atomic
 def check_out(request, latitude=None, longitude=None):
     cs = CompanySettings.get_solo()
@@ -364,6 +372,7 @@ def check_out(request, latitude=None, longitude=None):
             )
     record.status, record.is_late = evaluate(record, cs)
     record.save()
+    stop_task_timers(employee, now)
     audit.record(request, "ATTENDANCE_CHECK_OUT", obj=record, metadata={"reason": record.checkout_reason})
     return record
 
@@ -386,6 +395,7 @@ def auto_checkout(record, at, reason, *, request=None, latitude=None, longitude=
         record.check_out_distance_m = round(distance)
     record.status, record.is_late = evaluate(record, cs)
     record.save()
+    stop_task_timers(record.employee, at)
     if reason == AttendanceRecord.CheckoutReason.INACTIVITY_TIMEOUT:
         # From here the employee is non-working until an approved Resume Work check-in.
         if not NonWorkingPeriod.objects.filter(attendance=record, ended_at__isnull=True).exists():
@@ -452,6 +462,8 @@ def admin_save(request, data, record=None):
         record.checkout_reason = AttendanceRecord.CheckoutReason.ADMIN
     record.updated_by = request.user
     record.save()
+    if before and before["check_out"] is None and record.check_out is not None:
+        stop_task_timers(employee, record.check_out, started_by=record.check_out)
     action = "ATTENDANCE_CORRECTED" if before else "ATTENDANCE_RECORDED"
     audit.record(request, action, obj=record, changes=audit.diff(before, audit.snapshot(record, AUDIT_FIELDS)))
     return record

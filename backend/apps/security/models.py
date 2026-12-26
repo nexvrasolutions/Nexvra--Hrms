@@ -16,6 +16,7 @@ class SecurityEvent(models.Model):
         RAPID_IP_CHANGE = "RAPID_IP_CHANGE", "Rapid IP address change"
         REPEATED_LOGIN_FAILURES = "REPEATED_LOGIN_FAILURES", "Repeated login failures"
         CONCURRENT_SESSIONS = "CONCURRENT_SESSIONS", "Concurrent sessions from different devices"
+        DEVICE_TOKEN_REUSED = "DEVICE_TOKEN_REUSED", "Copied sign-in of a remembered device"
         CONFLICTING_ATTENDANCE = "CONFLICTING_ATTENDANCE", "Conflicting attendance sessions"
 
     class RiskLevel(models.TextChoices):

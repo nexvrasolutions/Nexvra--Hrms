@@ -2,7 +2,7 @@
 
 import { Search } from "@/components/ui/icons";
 import { useEffect, useId, useRef, useState } from "react";
-import { Avatar, photoUrl } from "@/components/ui/Display";
+import { Avatar, Badge, photoUrl } from "@/components/ui/Display";
 import { Spinner } from "@/components/ui/States";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -10,18 +10,20 @@ import { toApiError, useDebounced } from "@/lib/hooks";
 import type { Colleague, ColleagueSearch } from "@/lib/types";
 
 const DEBOUNCE_MS = 250;
+const DEPARTMENT_SEARCH = ["employees.view_department", "employees.view_team", "employees.view_all"];
 
 /**
- * Colleague autocomplete.
+ * Employee autocomplete.
  *
- * Suggestions come from GET /api/employees/search/, which the backend restricts to the caller's
- * own department. Nothing here sends a department id: the restriction is the server's decision,
+ * By default suggestions come from GET /api/employees/search/, which the backend restricts to the
+ * caller's own department; `endpoint` selects another search with the same answer (task assignment
+ * uses /api/tasks/assignees/, every department). Nothing here sends a department id: the restriction is the server's decision,
  * so a tampered request cannot widen it. The endpoint also caps results at 20 and returns only
  * identity fields (see backend/apps/employees/search.py).
  *
  * Used by the Employees screen and by the peer task-request form.
  */
-export function EmployeeSearch({
+export function EmployeeSearch<T extends Colleague = Colleague>({
   value,
   onChange,
   onSelect,
@@ -30,20 +32,30 @@ export function EmployeeSearch({
   disabled = false,
   className = "",
   autoFocus = false,
+  endpoint = "/api/employees/search/",
+  perms = DEPARTMENT_SEARCH,
+  emptyText = "No colleagues found in your department.",
+  taken = [],
 }: {
   value: string;
   onChange: (value: string) => void;
-  onSelect: (employee: Colleague) => void;
+  onSelect: (employee: T) => void;
   label?: string;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
   autoFocus?: boolean;
+  endpoint?: string;
+  /** Any one of these is needed for `endpoint`. */
+  perms?: string[];
+  emptyText?: string;
+  /** Employee ids that were already chosen: shown, but cannot be chosen again. */
+  taken?: number[];
 }) {
   const { can } = useAuth();
-  const allowed = can("employees.view_department", "employees.view_team", "employees.view_all");
+  const allowed = can(...perms);
   const debounced = useDebounced(value, DEBOUNCE_MS);
-  const [results, setResults] = useState<Colleague[]>([]);
+  const [results, setResults] = useState<T[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -63,7 +75,7 @@ export function EmployeeSearch({
     }
     const ticket = ++requestId.current;
     setLoading(true);
-    api<ColleagueSearch>("/api/employees/search/", { params: { q: query } })
+    api<ColleagueSearch<T>>(endpoint, { params: { q: query } })
       .then((payload) => {
         if (ticket !== requestId.current) return;
         setResults(payload.results);
@@ -78,7 +90,7 @@ export function EmployeeSearch({
       .finally(() => {
         if (ticket === requestId.current) setLoading(false);
       });
-  }, [debounced, allowed]);
+  }, [debounced, allowed, endpoint]);
 
   useEffect(() => {
     const onClickAway = (event: MouseEvent) => {
@@ -88,7 +100,13 @@ export function EmployeeSearch({
     return () => document.removeEventListener("mousedown", onClickAway);
   }, []);
 
-  function choose(employee: Colleague) {
+  // Keep the highlighted person in view while moving through the list with the keyboard.
+  useEffect(() => {
+    if (active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active, listId]);
+
+  function choose(employee: T) {
+    if (taken.includes(employee.id)) return;
     setOpen(false);
     setActive(-1);
     onSelect(employee);
@@ -96,9 +114,11 @@ export function EmployeeSearch({
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
+      if (showList) event.nativeEvent.stopImmediatePropagation(); // close the list, not the dialog around it
       setOpen(false);
       return;
     }
+    if (event.key === "Enter") event.preventDefault(); // never submits the form around it
     if (!open || results.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -107,7 +127,6 @@ export function EmployeeSearch({
       event.preventDefault();
       setActive((index) => (index <= 0 ? results.length - 1 : index - 1));
     } else if (event.key === "Enter" && active >= 0) {
-      event.preventDefault();
       choose(results[active]);
     }
   }
@@ -156,7 +175,7 @@ export function EmployeeSearch({
             <p className="px-space-md py-space-sm text-body-sm text-error">{error}</p>
           ) : results.length === 0 ? (
             <p className="px-space-md py-space-sm text-body-sm text-on-surface-variant">
-              {loading ? "Searching…" : "No colleagues found in your department."}
+              {loading ? "Searching…" : emptyText}
             </p>
           ) : (
             <ul>
@@ -169,6 +188,7 @@ export function EmployeeSearch({
                       id={`${listId}-${index}`}
                       role="option"
                       aria-selected={index === active}
+                      aria-disabled={taken.includes(employee.id)}
                       data-testid="employee-search-option"
                       onMouseEnter={() => setActive(index)}
                       onClick={() => choose(employee)}
@@ -183,8 +203,10 @@ export function EmployeeSearch({
                           {employee.employee_code}
                           {employee.username ? ` · @${employee.username}` : ""}
                           {employee.designation ? ` · ${employee.designation.name}` : ""}
+                          {employee.department ? ` · ${employee.department.name}` : ""}
                         </span>
                       </span>
+                      {taken.includes(employee.id) && <Badge>Already chosen</Badge>}
                     </button>
                   </li>
                 );

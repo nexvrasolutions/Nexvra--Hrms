@@ -5,6 +5,7 @@ from django.core.checks import Tags, Warning, register
 
 # Shorter idle limits sign people out during a normal working day (meetings, lunch, reading).
 MIN_SESSION_SECONDS = 8 * 60 * 60
+LONG_REMEMBER_DAYS = 400
 
 
 @register(Tags.security, deploy=True)
@@ -44,6 +45,15 @@ def nexvra_deploy_checks(app_configs, **kwargs):
                 f"{settings.SESSION_COOKIE_AGE // 60} minutes without use.",
                 hint="Remove SESSION_COOKIE_AGE from the environment (default: 30 days) or set at least 28800.",
                 id="nexvra.W004",
+            )
+        )
+    if settings.REMEMBER_DEVICE_DAYS > LONG_REMEMBER_DAYS:
+        issues.append(
+            Warning(
+                f"REMEMBER_DEVICE_DAYS is {settings.REMEMBER_DEVICE_DAYS}: a lost or stolen device stays signed in "
+                "until somebody signs it out.",
+                hint="Read docs/remember-device.md. 365 or less is recommended.",
+                id="nexvra.W005",
             )
         )
     return issues

@@ -124,7 +124,7 @@ def test_repeated_jobs_and_requests_close_it_once(org, client_for):
     assert Notification.objects.filter(type="OVERTIME_AUTO_STOPPED", recipient=org["hr"].user).count() == 1
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_jobs_running_at_the_same_moment_close_it_once(org, client_for):
     session = start(client_for(org["alice"]))
     barrier, results, errors = threading.Barrier(4), [], []

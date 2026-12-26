@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/Display";
 import { humanize } from "@/lib/format";
-import type { Task, TaskPriority } from "@/lib/types";
+import type { Task, TaskComplexity, TaskPriority } from "@/lib/types";
 
 const STATUS_TONE = {
   PENDING: "amber",
@@ -26,6 +26,8 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
 }
 
 export const PRIORITIES: TaskPriority[] = ["LOW", "MEDIUM", "HIGH", "URGENT"];
+
+export const COMPLEXITIES: TaskComplexity[] = ["LOW", "MEDIUM", "HIGH"];
 
 export function handleOf(person: { username?: string | null; full_name: string }) {
   return person.username ? `@${person.username}` : person.full_name;

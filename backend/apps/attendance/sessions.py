@@ -417,6 +417,9 @@ def _finish(session, at, status, reason):
     session.status = status
     session.end_reason = reason
     session.save(update_fields=["ended_at", "duration_seconds", "status", "end_reason", "updated_at"])
+    from .services import stop_task_timers
+
+    stop_task_timers(session.employee, session.ended_at)
     return session
 
 

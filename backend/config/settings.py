@@ -61,6 +61,7 @@ INSTALLED_APPS = [
     "apps.tasks",
     "apps.messaging",
     "apps.security",
+    "apps.performance",
 ]
 
 MIDDLEWARE = [
@@ -70,6 +71,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.core.middleware.DeviceSessionMiddleware",
     "apps.core.middleware.SlidingSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -151,6 +153,15 @@ SESSION_COOKIE_AGE = env.int("SESSION_COOKIE_AGE", default=60 * 60 * 24 * 30)
 SESSION_EXPIRE_AT_BROWSER_CLOSE = env.bool("SESSION_EXPIRE_AT_BROWSER_CLOSE", default=False)
 SESSION_RENEW_SECONDS = env.int("SESSION_RENEW_SECONDS", default=5 * 60)
 SESSION_COOKIE_NAME = "nexvra_session"
+# "Remember this device" (apps/accounts/devices.py, docs/remember-device.md). Days from the password
+# sign-in until it is needed again; 0 switches the feature off, 3650 (10 years) is the maximum.
+REMEMBER_DEVICE_DAYS = env.int("REMEMBER_DEVICE_DAYS", default=365)
+if not 0 <= REMEMBER_DEVICE_DAYS <= 3650:
+    raise ImproperlyConfigured("REMEMBER_DEVICE_DAYS must be between 0 (off) and 3650.")
+# A remembered device that was not used for this long must sign in again.
+REMEMBER_DEVICE_IDLE_DAYS = env.int("REMEMBER_DEVICE_IDLE_DAYS", default=90)
+# Sensitive administration needs the password entered within this time.
+REAUTH_SECONDS = env.int("REAUTH_SECONDS", default=15 * 60)
 CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_HTTPONLY = False  # the SPA must read it to send X-CSRFToken
 SECURE_CONTENT_TYPE_NOSNIFF = True
@@ -237,6 +248,7 @@ REST_FRAMEWORK = {
         "heartbeat": env("THROTTLE_HEARTBEAT", default="30/min"),
         # Typed-into endpoints: colleague autocomplete and peer task requests.
         "search": env("THROTTLE_SEARCH", default="60/min"),
+        "task_assign": env("THROTTLE_TASK_ASSIGN", default="60/hour"),
         "task_request": env("THROTTLE_TASK_REQUEST", default="30/hour"),
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",

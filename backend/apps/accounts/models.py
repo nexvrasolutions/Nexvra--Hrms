@@ -1,3 +1,6 @@
+import uuid
+
+from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models
@@ -73,6 +76,11 @@ class UserManager(BaseUserManager):
 
 
 class User(AbstractBaseUser, PermissionsMixin):
+    class Theme(models.TextChoices):
+        LIGHT = "light", "Light"
+        DARK = "dark", "Dark"
+        SYSTEM = "system", "System default"
+
     email = models.EmailField(max_length=254, unique=True)
     username = models.CharField(
         max_length=usernames.USERNAME_MAX_LENGTH,
@@ -85,6 +93,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100, blank=True)
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="users")
+    theme = models.CharField(
+        max_length=6, choices=Theme.choices, default=Theme.SYSTEM, help_text="Display theme, per person."
+    )
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False, help_text="Can log into the Django admin (dev only).")
     date_joined = models.DateTimeField(default=timezone.now)
@@ -107,6 +118,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         self.email = (self.email or "").strip().lower()
         self.username = usernames.normalize(self.username) or None
         super().save(*args, **kwargs)
+        if not self.is_active:
+            # Suspended: signed out everywhere, and still signed out if the account is enabled again.
+            from . import devices
+
+            devices.revoke_all(self, "ACCOUNT_DISABLED")
 
     @property
     def full_name(self):
@@ -132,3 +148,40 @@ class User(AbstractBaseUser, PermissionsMixin):
         if self.is_super_admin:
             return True
         return role.level < self.role.level
+
+
+class LoginDevice(models.Model):
+    """One browser a person signed in with (see devices.py). Rows are kept after they end."""
+
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="login_devices")
+    label = models.CharField(max_length=80)
+    user_agent = models.CharField(max_length=255, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(default=timezone.now)
+    remembered = models.BooleanField(default=False)
+    expires_at = models.DateTimeField(null=True, blank=True, help_text="Remembered devices only.")
+    # Hashes of the refresh credential; the credential itself is never stored.
+    token_hash = models.CharField(max_length=64, blank=True)
+    previous_token_hash = models.CharField(max_length=64, blank=True)
+    rotated_at = models.DateTimeField(null=True, blank=True)
+    stamp = models.CharField(max_length=64, help_text="Changes with the password.")
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    revoke_reason = models.CharField(max_length=20, blank=True)
+
+    class Meta:
+        ordering = ["-last_used_at", "-id"]
+        indexes = [models.Index(fields=["user", "revoked_at"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(remembered=False) | models.Q(expires_at__isnull=False),
+                name="login_device_remembered_expires",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} {self.label}"

@@ -28,6 +28,7 @@ def test_login_success_returns_profile_and_permissions(anon, org):
         "messages.use",
         "employees.view_department",
         "tasks.assign_peer",
+        "tasks.assign",
     }
     assert res.data["employee"]["employee_code"] == org["alice"].employee_code
     assert "nexvra_session" in res.cookies
@@ -174,7 +175,7 @@ def test_error_envelope_shape(anon, db):
 def test_session_endpoint_never_errors(anon, org, client_for):
     res = anon.get("/api/auth/session/")
     assert res.status_code == 200
-    assert res.data == {"authenticated": False, "user": None}
+    assert res.data == {"authenticated": False, "user": None, "remember_device_days": 365}
     res = client_for(org["alice"]).get("/api/auth/session/")
     assert res.data["authenticated"] is True
     assert res.data["user"]["email"] == org["alice"].user.email
