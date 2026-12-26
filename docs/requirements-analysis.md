@@ -157,7 +157,8 @@ The owner specified these policies; they are the defaults in Settings (HR can ch
 | Rule | Value | Enforcement |
 |---|---|---|
 | Office check-in geofence | 20 m from the configured workplace (accuracy ±100 m or better) | Server Haversine check at check-in; automatic check-out when a precise reading shows the employee clearly left (not during breaks, not WFH). Not applied until HR sets the workplace coordinates. |
-| Inactivity | 30 minutes without activity | Automatic check-out (`INACTIVITY_TIMEOUT`) and overtime auto-stop; server reconciliation every 2 minutes |
+| Forgotten overtime | Closed at 23:59 company time (owner decision 2026-12-26) | `AUTO_STOPPED` / `DAY_END_CUTOFF`, exact cutoff time even after downtime, audited, HR / Admin notified |
+| Inactivity | Off (owner decision 2026-12-26; was 30 minutes) | When HR sets a limit: automatic check-out (`INACTIVITY_TIMEOUT`) and overtime auto-stop; server reconciliation every 2 minutes |
 | Break | 60 minutes total per working day | Start refused when used; a running break is closed at the limit |
 | Work from home | HR / Super Admin approval per date | WFH check-in only with an approved request for today |
 | Overtime | Declaration (tasks or other reason + confirmation) + HR / Super Admin approval | Start only with today's approval; each session (and restart) needs its own request |

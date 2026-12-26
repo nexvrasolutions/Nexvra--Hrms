@@ -60,7 +60,7 @@ The allowance is the **total** break time per working day: `CompanySettings.brea
 ```
 Check-out ─► "Overtime" ─► declaration (tasks / other reason + description + confirmation)
    ─► REQUESTED ─HR/SA approve─► APPROVED ─"Start overtime"─► ACTIVE ─"Stop overtime"─► COMPLETED
-                ─HR/SA reject──► REJECTED                     └─30 min without activity─► AUTO_STOPPED
+                ─HR/SA reject──► REJECTED                     └─11:59 PM / inactivity limit─► AUTO_STOPPED
    REQUESTED / APPROVED ─employee cancels─► CANCELLED;  an unused approval expires with its day
 ```
 
@@ -77,17 +77,25 @@ The **declaration** is required for every overtime session. The server re-checks
 - An approval is valid for its own date only.
 - With approval switched off, a valid declaration starts the session directly.
 
-**Activity.** While overtime runs, the same activity heartbeat applies. After 30 continuous minutes without activity, the server stops the session:
+**Activity.** While overtime runs, the same activity heartbeat applies. When HR has set an inactivity limit (off by default), the server stops the session after that long without activity:
 
 - `status=AUTO_STOPPED`, `end_reason=OVERTIME_INACTIVITY_TIMEOUT`;
-- end = last activity + 30 min;
+- end = last activity + the limit;
 - the event is audited and the employee is notified.
 
 The session never restarts silently. To continue, the employee submits a **new** declaration and approval, and every session has its own record.
 
+**Day end (11:59 PM).** Overtime never continues into the next calendar day, with or without an inactivity limit:
+
+- A session still running at 23:59 **company time** (`CompanySettings.timezone`; empty = `TIME_ZONE`, `Asia/Kolkata` by default) is closed at exactly 23:59: `status=AUTO_STOPPED`, `end_reason=DAY_END_CUTOFF`. The duration runs from the start to 23:59.
+- The scheduled `reconcile_attendance` does it, and so does the employee's next page load, heartbeat or action. If the server was down at midnight, the first run afterwards still records 23:59.
+- It happens once: the row is locked and only an `ACTIVE` session can be closed. It is audited (`OVERTIME_AUTO_STOPPED`, no actor), and the employee and everyone with `overtime.approve` (HR Admin, Super Admin) are notified (`OVERTIME_AUTO_STOPPED`).
+- "Stop overtime" works as before until then. Overtime cannot start between 23:59 and midnight.
+- An employee who stopped overtime **offline** before 23:59 and reconnects after it (within 24 hours) keeps the real end time: it replaces the automatic one, is audited (`replaced_automatic_end`), and HR / Admin are told about the correction.
+
 **Anti-manipulation.** Start and end times, status, approval and inactivity state are set only by the server. Extra fields in the request (e.g. `status`, `started_at`) are ignored.
 
-Overtime is still separate from normal worked time. Managers are notified when it starts and when it is completed. HR and Super Admin see all overtime; managers see their team's; employees see their own. Overtime **pay** is not part of the system.
+Overtime is still separate from normal worked time. Managers are notified when it starts and when it is completed. HR and Super Admin see all overtime; managers see their team's; employees see their own. Overtime **pay** is not part of the system: payroll never reads overtime, so HR adds any pay as a payslip adjustment, using the recorded duration.
 
 ## 2a. Office check-in geofence (owner policy: 20 metres)
 
@@ -108,7 +116,9 @@ HR sets the workplace once in **Settings → HR policies → Workplace & monitor
 - The check-out is idempotent and audited, and the employee is notified.
 - If location permission is revoked or unavailable, the server records a **monitoring problem** (`location_issue`, audited once per change) and does **not** claim the employee left.
 
-## 2b. Activity and the 30-minute inactivity rule
+## 2b. Activity and the inactivity rule (off by default)
+
+**Owner decision, 2026-12-26:** the inactivity limit is empty, so inactivity never checks anyone out and never stops overtime. A session ends with the employee's own check-out, a geofence exit or an HR correction; overtime ends when the employee ends it, or at 11:59 PM company time at the latest (section 2). A forgotten check-out stays open, without worked hours, until HR corrects the record. The rest of this section describes the rule if HR sets a limit (5 to 480 minutes) in Settings, with 30 minutes as the example.
 
 While a session or overtime is open, the browser reports activity every 2 minutes (`POST /api/attendance/heartbeat/`), and immediately when the limit is reached. The report contains **only** the number of seconds since the last meaningful interaction, plus the location in office mode.
 

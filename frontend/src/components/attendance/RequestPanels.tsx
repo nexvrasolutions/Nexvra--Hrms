@@ -248,7 +248,7 @@ export function OvertimeRequestsPanel() {
           <StatusFilter
             value={status}
             onChange={(v) => { setStatus(v); setPage(1); }}
-            options={[["REQUESTED", "Awaiting approval"], ["APPROVED", "Approved"], ["ACTIVE", "Running"], ["COMPLETED", "Completed"], ["AUTO_STOPPED", "Stopped — no activity"], ["REJECTED", "Rejected"], ["CANCELLED", "Cancelled"]]}
+            options={[["REQUESTED", "Awaiting approval"], ["APPROVED", "Approved"], ["ACTIVE", "Running"], ["COMPLETED", "Completed"], ["AUTO_STOPPED", "Stopped automatically"], ["REJECTED", "Rejected"], ["CANCELLED", "Cancelled"]]}
           />
         }
       />

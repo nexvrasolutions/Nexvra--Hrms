@@ -11,16 +11,32 @@ import { ConnectionIndicator, OfflineBanner } from "@/components/connection/Conn
 import { NotificationCenterProvider, useNotificationCenter } from "@/components/layout/NotificationCenter";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { Avatar, photoUrl } from "@/components/ui/Display";
+import { useToast } from "@/components/ui/Overlay";
 import { ErrorState, Loading, NoAccess } from "@/components/ui/States";
 import { useAuth } from "@/lib/auth";
 import { ConnectionProvider } from "@/lib/connection";
 import { navTrail, visibleNav } from "@/lib/nav";
 import type { Me } from "@/lib/types";
 
-function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
-  const pathname = usePathname();
+/** Leaves only once the server has ended the session; otherwise says so and stays signed in. */
+function useSignOut() {
   const { logout } = useAuth();
   const router = useRouter();
+  const toast = useToast();
+  return async () => {
+    try {
+      await logout();
+    } catch {
+      toast("Could not sign out because the server did not respond. You are still signed in. Please try again.", "error");
+      return;
+    }
+    router.replace("/login");
+  };
+}
+
+function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
+  const pathname = usePathname();
+  const signOut = useSignOut();
   const photo = photoUrl(me.employee?.id, me.employee?.photo_version, !!me.employee?.has_photo);
   return (
     // `dark`: the sidebar stays black in both themes (the official logo has a black background).
@@ -80,10 +96,7 @@ function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
           </div>
           <button
             type="button"
-            onClick={async () => {
-              await logout();
-              router.replace("/login");
-            }}
+            onClick={() => void signOut()}
             className="rounded p-1 text-on-surface-variant transition-colors hover:text-on-surface"
             title="Sign out"
             aria-label="Sign out"
@@ -97,8 +110,7 @@ function Sidebar({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
 }
 
 function UserMenu({ me }: { me: Me }) {
-  const { logout } = useAuth();
-  const router = useRouter();
+  const signOut = useSignOut();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const photo = photoUrl(me.employee?.id, me.employee?.photo_version, !!me.employee?.has_photo);
@@ -136,10 +148,7 @@ function UserMenu({ me }: { me: Me }) {
           </Link>
           <button
             role="menuitem"
-            onClick={async () => {
-              await logout();
-              router.replace("/login");
-            }}
+            onClick={() => void signOut()}
             className="flex w-full items-center gap-2 rounded px-3 py-2 text-body-md text-error hover:bg-error-container/30"
           >
             <LogOut className="h-4 w-4" /> Sign out

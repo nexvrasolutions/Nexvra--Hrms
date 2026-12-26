@@ -16,7 +16,8 @@ const STATUS: Record<OvertimeStatus, { label: string; tone: "neutral" | "green" 
 
 export function OvertimeStatusBadge({ session }: { session: OvertimeSession }) {
   const look = STATUS[session.status];
-  return <Badge tone={look.tone}>{session.end_reason === "EXPIRED" ? "Expired" : look.label}</Badge>;
+  const label = session.end_reason === "EXPIRED" ? "Expired" : session.end_reason === "DAY_END_CUTOFF" ? "Closed automatically at 11:59 PM" : look.label;
+  return <Badge tone={look.tone}>{label}</Badge>;
 }
 
 /** What the employee declared before the overtime (tasks or another reason + description). */

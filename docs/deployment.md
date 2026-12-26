@@ -126,7 +126,7 @@ sudo systemctl enable --now nexvra-backend nexvra-frontend nexvra-reconcile.time
 systemctl list-timers 'nexvra-*'
 ```
 
-- `nexvra-reconcile.timer` applies the attendance time rules every 2 minutes, even when nobody's browser is open: inactivity check-out, the break allowance and overtime auto-stop.
+- `nexvra-reconcile.timer` applies the attendance time rules every 2 minutes, even when nobody's browser is open: inactivity check-out, the break allowance, overtime auto-stop, and closing overtime still running at 23:59 company time. After downtime the next run records the same times.
 - `nexvra-backup.timer` runs the verified backup every night (see [backup.md](backup.md)).
 
 ## SMTP email

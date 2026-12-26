@@ -225,7 +225,7 @@ export interface OvertimeSession {
   decided_by_name: string | null;
   decided_at: string | null;
   decision_note: string;
-  end_reason: "" | "MANUAL" | "OVERTIME_INACTIVITY_TIMEOUT" | "EXPIRED";
+  end_reason: "" | "MANUAL" | "OVERTIME_INACTIVITY_TIMEOUT" | "DAY_END_CUTOFF" | "EXPIRED";
   last_activity_at: string | null;
   created_at: string;
   updated_at: string;

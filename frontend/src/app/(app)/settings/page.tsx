@@ -177,7 +177,7 @@ function PoliciesTab() {
   return (
     <form onSubmit={onSubmit} className="space-y-6" noValidate>
       <Alert tone="info">
-        Owner policies already set: 60-minute daily break, 20 m check-in radius, 30 minutes of inactivity, overtime approval.{" "}
+        Owner policies already set: 60-minute daily break, 20 m check-in radius, no automatic check-out for inactivity, overtime approval.{" "}
         <strong>Leave any other field empty and that rule is not applied.</strong> Changes are recorded in the audit log.
       </Alert>
       <FormError error={save.error} />
@@ -276,7 +276,7 @@ function PoliciesTab() {
             <TextField label="Workplace longitude" inputMode="decimal" value={form.workplace_longitude} onChange={(e) => set("workplace_longitude", e.target.value)} error={f.workplace_longitude} placeholder="e.g. 77.594600" disabled={!edit} />
             <TextField label="Check-in radius (metres)" type="number" min="5" max="1000" value={form.geofence_radius_m} onChange={(e) => set("geofence_radius_m", e.target.value)} error={f.geofence_radius_m} hint="Owner policy: 20." disabled={!edit} />
             <TextField label="Required GPS accuracy (metres)" type="number" min="5" max="5000" value={form.geofence_max_accuracy_m} onChange={(e) => set("geofence_max_accuracy_m", e.target.value)} error={f.geofence_max_accuracy_m} hint="Less precise readings are refused." disabled={!edit} />
-            <TextField label="Inactivity limit (minutes)" type="number" min="5" max="480" value={form.inactivity_timeout_minutes} onChange={(e) => set("inactivity_timeout_minutes", e.target.value)} error={f.inactivity_timeout_minutes} hint="Owner policy: 30. Empty = off." disabled={!edit} />
+            <TextField label="Inactivity limit (minutes)" type="number" min="5" max="480" value={form.inactivity_timeout_minutes} onChange={(e) => set("inactivity_timeout_minutes", e.target.value)} error={f.inactivity_timeout_minutes} hint="Owner policy: empty = off. A limit also stops overtime." disabled={!edit} />
           </div>
           <CheckboxField
             label="Overtime needs approval by HR or a Super Admin"

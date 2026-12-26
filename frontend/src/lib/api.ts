@@ -42,6 +42,19 @@ async function toError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, e?.code ?? "error", e?.message || res.statusText || "Request failed", e?.fields ?? {});
 }
 
+/**
+ * Told about every 401. A single 401 is only a hint: the listener (lib/auth.tsx) asks the
+ * server whether the session really ended before anybody is sent to the sign-in page.
+ */
+let unauthenticatedListener: (() => void) | null = null;
+
+export function onUnauthenticated(listener: () => void): () => void {
+  unauthenticatedListener = listener;
+  return () => {
+    if (unauthenticatedListener === listener) unauthenticatedListener = null;
+  };
+}
+
 export interface RequestOptions {
   method?: string;
   body?: unknown;
@@ -77,7 +90,10 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
   }
 
   const res = await (opts.fetchImpl ?? fetch)(url, { method, headers, body, credentials: "same-origin" });
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) {
+    if (res.status === 401) unauthenticatedListener?.();
+    throw await toError(res);
+  }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

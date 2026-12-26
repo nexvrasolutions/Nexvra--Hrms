@@ -44,7 +44,7 @@ const ACTIONS: Record<SyncEventType, { path: string; done: string }> = {
 
 const AUTO_CHECKOUT_TEXT: Record<string, string> = {
   GEO_FENCE_EXIT: "You were checked out automatically because you left the workplace area.",
-  INACTIVITY_TIMEOUT: "You were checked out automatically after a period without activity. Use Resume Work to continue.",
+  INACTIVITY_TIMEOUT: "Your attendance was checked out automatically after a period without activity. You are still signed in. Use Resume Work to continue.",
 };
 
 /** A location reading older than this is not sent as "current". */
@@ -260,7 +260,11 @@ export function WorkSessionProvider({ children }: { children: ReactNode }) {
         setVersion((v) => v + 1);
         const reason = res.state.record?.checkout_reason;
         if (reason && AUTO_CHECKOUT_TEXT[reason]) c.toast(AUTO_CHECKOUT_TEXT[reason], "error");
-        else if (!res.state.active_overtime && c.phase === "OVERTIME") c.toast("Overtime was stopped automatically after a period without activity.", "error");
+        else if (!res.state.active_overtime && c.phase === "OVERTIME") {
+          // After midnight the closed session belongs to yesterday and is no longer in today's list.
+          const inactive = res.state.overtime.at(-1)?.end_reason === "OVERTIME_INACTIVITY_TIMEOUT";
+          c.toast(inactive ? "Overtime was stopped automatically after a period without activity." : "Overtime was closed automatically at 11:59 PM.", "error");
+        }
       }
     } catch (e) {
       // Not inactivity: the moments stay queued and go with the next successful heartbeat.
@@ -509,6 +513,7 @@ export function WorkSessionProvider({ children }: { children: ReactNode }) {
           <OvertimeRequestModal
             open={overtimeOpen}
             requiresApproval={state?.overtime_requires_approval ?? true}
+            inactivityMinutes={timeoutMinutes}
             onClose={() => setOvertimeOpen(false)}
             onDone={(next) => {
               apply(next);

@@ -100,7 +100,7 @@ Two jobs keep the attendance rules and backups running even when nobody has the 
 powershell -ExecutionPolicy Bypass -File deploy\windows\register-scheduled-tasks.ps1          # -Remove to undo
 ```
 
-- **Nexvra HRMS - attendance rules:** every 2 minutes. Applies inactivity check-out, the break allowance and overtime auto-stop for sessions whose browser was closed.
+- **Nexvra HRMS - attendance rules:** every 2 minutes. Applies inactivity check-out, the break allowance, overtime auto-stop and the 23:59 overtime closure for sessions whose browser was closed.
 - **Nexvra HRMS - backup:** daily at 02:30. Writes a verified backup to `backups\` (see [backup.md](backup.md)).
 
 Output goes to `logs\scheduled-tasks.log`; backups also write `backups\backup.log`.

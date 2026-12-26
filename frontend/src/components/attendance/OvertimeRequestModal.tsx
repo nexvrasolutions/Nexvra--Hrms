@@ -24,11 +24,14 @@ const PRIORITY_TONE = { LOW: "neutral", MEDIUM: "blue", HIGH: "amber", URGENT: "
 export function OvertimeRequestModal({
   open,
   requiresApproval,
+  inactivityMinutes,
   onClose,
   onDone,
 }: {
   open: boolean;
   requiresApproval: boolean;
+  /** Minutes without activity after which overtime stops; null = the rule is off. */
+  inactivityMinutes: number | null;
   onClose: () => void;
   onDone: (state: WorkSessionState) => void;
 }) {
@@ -186,7 +189,9 @@ export function OvertimeRequestModal({
         />
         {f.declaration_confirmed && <p className="text-body-sm text-error">{f.declaration_confirmed.join(" ")}</p>}
         <p className="text-body-sm text-on-surface-variant">
-          While overtime runs, 30 minutes without activity stops it automatically; continuing then needs a new request.
+          {inactivityMinutes
+            ? `While overtime runs, ${inactivityMinutes} minutes without activity stops it automatically; continuing then needs a new request. Overtime still running at 11:59 PM is closed automatically.`
+            : "Remember to end your overtime when you finish. If it is still running at 11:59 PM, it is closed automatically."}
         </p>
       </form>
     </Modal>

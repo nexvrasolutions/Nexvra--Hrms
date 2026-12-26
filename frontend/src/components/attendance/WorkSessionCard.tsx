@@ -294,7 +294,7 @@ export function WorkSessionCard({ onChange }: { onChange?: () => void }) {
               You were checked out automatically at {fmtTime(autoCheckout.check_out)}
               {autoCheckout.checkout_reason === "GEO_FENCE_EXIT"
                 ? ` because you left the workplace area${autoCheckout.check_out_distance_m != null ? ` (about ${autoCheckout.check_out_distance_m} m away)` : ""}.`
-                : ` after ${state.inactivity_timeout_minutes ?? 30} minutes without activity. You are now non-working.`}
+                : ` after ${state.inactivity_timeout_minutes ? `${state.inactivity_timeout_minutes} minutes` : "a period"} without activity. You are now non-working, but still signed in.`}
             </span>
           </Alert>
         )}
@@ -430,7 +430,9 @@ export function WorkSessionCard({ onChange }: { onChange?: () => void }) {
         )}
         {phase === "CHECKED_OUT" && !openOt && lastOvertime?.status === "AUTO_STOPPED" && lastOvertime.ended_at && (
           <Alert tone="warning">
-            Overtime stopped automatically at {fmtTime(lastOvertime.ended_at)} after a period without activity. To continue, send a new overtime request.
+            {lastOvertime.end_reason === "DAY_END_CUTOFF"
+              ? `Overtime was closed automatically at ${fmtTime(lastOvertime.ended_at)}, the end of the day. If you stopped earlier, tell HR.`
+              : `Overtime stopped automatically at ${fmtTime(lastOvertime.ended_at)} after a period without activity. To continue, send a new overtime request.`}
           </Alert>
         )}
         {!ws.online && (phase === "NOT_CHECKED_IN" || phase === "WORKING") && (

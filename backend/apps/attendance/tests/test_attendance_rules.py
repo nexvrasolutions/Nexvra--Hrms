@@ -50,6 +50,12 @@ def here(metres=0, accuracy=10):
     return {**north(metres), "accuracy": accuracy}
 
 
+@pytest.fixture(autouse=True)
+def _inactivity_rule_on(configure):
+    """The rule is off by default; these scenarios cover how it works when HR sets a limit."""
+    configure(inactivity_timeout_minutes=30)
+
+
 @pytest.fixture
 def workplace(configure):
     return configure(workplace_latitude=WORK[0], workplace_longitude=WORK[1], geofence_radius_m=20,

@@ -8,7 +8,8 @@ it forward.
 Rules (server-authoritative; the client only reports):
 
 * Inactivity: when an open work session has no activity for
-  CompanySettings.inactivity_timeout_minutes (owner policy: 30), it is checked out with reason
+  CompanySettings.inactivity_timeout_minutes (empty = rule off, the owner policy since
+  2026-12-26: nobody is checked out or stopped for inactivity), it is checked out with reason
   INACTIVITY_TIMEOUT at last activity + timeout. Breaks (until the day's allowance runs out) and
   meeting pauses stop the clock, and it restarts when they end. An active overtime session is
   stopped the same way (AUTO_STOPPED, OVERTIME_INACTIVITY_TIMEOUT).
@@ -27,6 +28,9 @@ Rules (server-authoritative; the client only reports):
   start of the gap + timeout; otherwise the latest moment becomes the new last activity. Time
   before the page started watching is unobserved, so reopening the browser later cannot
   back-fill activity for a period when it was closed.
+* Day end: overtime still running at 23:59 company time is closed at exactly 23:59
+  (AUTO_STOPPED, DAY_END_CUTOFF) and HR / Admin are notified. This does not depend on the
+  inactivity limit, and a late run (server down at midnight) records the same end time.
 * Geofence exit: an office session is checked out with reason GEO_FENCE_EXIT when a precise
   reading shows the employee has clearly left the workplace radius (see geo.has_clearly_left).
   Not checked during breaks, meetings or work-from-home sessions. A missing/denied location is
@@ -57,7 +61,15 @@ from . import geo
 from .meetings import settle_meetings
 from .models import AttendanceRecord, BreakSession, MeetingPause, OvertimeSession, OvertimeStatus, SessionStatus
 from .services import auto_checkout
-from .sessions import _employee, allowance_end, auto_stop_overtime, close_break
+from .sessions import (
+    _active_overtime,
+    _employee,
+    allowance_end,
+    auto_stop_overtime,
+    close_break,
+    close_overdue_overtime,
+    overtime_cutoff,
+)
 
 LOCATION_STATUSES = ("ok", "denied", "unavailable", "timeout", "unsupported", "not_requested")
 
@@ -161,15 +173,14 @@ def reconcile_employee(employee, now=None, cs=None, request=None):
                 record, deadline, AttendanceRecord.CheckoutReason.INACTIVITY_TIMEOUT, request=request, cs=cs
             )
 
-    timeout = _timeout(cs)
-    if timeout is not None and not _in_meeting(employee):
-        session = (
-            OvertimeSession.objects.select_for_update()
-            .filter(employee=employee, status=OvertimeStatus.ACTIVE, last_activity_at__isnull=False)
-            .first()
-        )
-        if session is not None and now >= session.last_activity_at + timeout:
-            done["overtime_stopped"] = auto_stop_overtime(session, session.last_activity_at + timeout, cs, request)
+    session = _active_overtime(employee)
+    if session is not None:
+        timeout = _timeout(cs)
+        if timeout is not None and session.last_activity_at is not None and not _in_meeting(employee):
+            deadline = session.last_activity_at + timeout
+            if deadline <= min(now, overtime_cutoff(session.started_at, cs)):
+                done["overtime_stopped"] = auto_stop_overtime(session, deadline, cs, request)
+        done["overtime_stopped"] = done["overtime_stopped"] or close_overdue_overtime(session, now, cs, request)
     return done
 
 
@@ -263,11 +274,12 @@ def heartbeat(
         if not on_break and not in_meeting and record.mode == AttendanceRecord.Mode.OFFICE and cs.geofence_configured:
             changed |= _check_geofence(request, record, cs, now, location_status, latitude, longitude, accuracy)
 
-    session = (
-        OvertimeSession.objects.select_for_update().filter(employee=employee, status=OvertimeStatus.ACTIVE).first()
-    )
+    session = _active_overtime(employee)
     if session is not None:
-        points = activity_points(now, session.started_at, idle_seconds, activity, observed_seconds)
+        cutoff = overtime_cutoff(session.started_at, cs)  # later activity is not part of this overtime
+        points = [
+            p for p in activity_points(now, session.started_at, idle_seconds, activity, observed_seconds) if p < cutoff
+        ]
         if points and (session.last_activity_at is None or points[-1] > session.last_activity_at):
             session.last_activity_at = points[-1]
             session.save(update_fields=["last_activity_at", "updated_at"])

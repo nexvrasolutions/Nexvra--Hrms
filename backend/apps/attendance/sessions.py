@@ -14,6 +14,11 @@ Rules (all enforced here, on the server):
   declaration is a REQUESTED session that HR / a Super Admin must approve before it can start;
   without it the declaration starts the session directly. At most one session runs, one
   request is open, and sessions never overlap. Its duration is never added to worked time.
+* Overtime never continues into the next calendar day. A session still running at 23:59
+  company time (OVERTIME_CUTOFF) is closed at exactly that time (AUTO_STOPPED,
+  DAY_END_CUTOFF), however late the server gets to it, and HR / Admin are notified. If the
+  employee had really ended it earlier while offline, that end replaces the automatic one
+  when the device synchronises.
 * Every event may carry a client UUID. (user, client_event_id) is unique, so retries and
   re-synchronised offline events are applied at most once.
 * Offline events report when they happened on the device. That time is only accepted
@@ -56,6 +61,8 @@ from .models import (
 OFFLINE_MAX_AGE = datetime.timedelta(hours=24)
 OFFLINE_MAX_CLOCK_SKEW = datetime.timedelta(minutes=5)
 MAX_EVENTS_PER_SYNC = 100
+# Company-local time at which overtime still running is closed.
+OVERTIME_CUTOFF = datetime.time(23, 59)
 
 
 def _employee(user, cs, lock=False):
@@ -240,7 +247,14 @@ def _expire_stale_requests(employee, day):
     )
 
 
+def overtime_cutoff(at, cs):
+    """23:59 company time on the calendar day of `at`, in UTC."""
+    return datetime.datetime.combine(_day(at, cs), OVERTIME_CUTOFF, tzinfo=cs.tz).astimezone(datetime.UTC)
+
+
 def _assert_after_checkout(employee, at, cs):
+    if at >= overtime_cutoff(at, cs):
+        raise Conflict("Overtime closes at 11:59 PM. Start it after midnight, on the new day.")
     record = AttendanceRecord.objects.filter(employee=employee, date=_day(at, cs)).first()
     if record is None or record.check_out is None:
         raise Conflict("Overtime starts after your normal check-out. Check out first.")
@@ -249,8 +263,13 @@ def _assert_after_checkout(employee, at, cs):
     return record
 
 
-def _assert_no_overlap(employee, at, cs):
-    if OvertimeSession.objects.filter(employee=employee, status=OvertimeStatus.ACTIVE).exists():
+def _active_overtime(employee):
+    return OvertimeSession.objects.select_for_update().filter(employee=employee, status=OvertimeStatus.ACTIVE).first()
+
+
+def _assert_no_overlap(request, employee, at, cs):
+    active = _active_overtime(employee)
+    if active is not None and not close_overdue_overtime(active, at, cs, request):
         raise Conflict("Overtime is already running.")
     last = OvertimeSession.objects.filter(employee=employee, status__in=OVERTIME_ENDED).order_by("-ended_at").first()
     if last is not None and at < last.ended_at:
@@ -284,7 +303,7 @@ def request_overtime(request, *, task_ids, work_description, other_reason):
     now = timezone.now()
     day = _day(now, cs)
     record = _assert_after_checkout(employee, now, cs)
-    _assert_no_overlap(employee, now, cs)
+    _assert_no_overlap(request, employee, now, cs)
     _expire_stale_requests(employee, day)
     open_request = OvertimeSession.objects.filter(employee=employee, status__in=OVERTIME_OPEN).first()
     if open_request is not None:
@@ -379,7 +398,7 @@ def start_overtime(request, at=None, source=SessionSource.ONLINE):
     at = at or timezone.now()
     day = _day(at, cs)
     record = _assert_after_checkout(employee, at, cs)
-    _assert_no_overlap(employee, at, cs)
+    _assert_no_overlap(request, employee, at, cs)
     session = (
         OvertimeSession.objects.select_for_update()
         .filter(employee=employee, status=OvertimeStatus.APPROVED, date=day)
@@ -406,13 +425,19 @@ def end_overtime(request, at=None, source=SessionSource.ONLINE):
     cs = CompanySettings.get_solo()
     employee = _employee(request.user, cs, lock=True)
     at = at or timezone.now()
-    session = (
-        OvertimeSession.objects.select_for_update().filter(employee=employee, status=OvertimeStatus.ACTIVE).first()
-    )
+    session = _active_overtime(employee)
+    replaced_end = None
     if session is None:
-        raise Conflict("No overtime is running.")
+        session = _closed_at_cutoff(employee)
+        if session is None:
+            raise Conflict("No overtime is running.")
+        if source != SessionSource.OFFLINE or at >= session.ended_at:
+            raise Conflict(f"Your overtime was already closed automatically at {_fmt(session.ended_at, cs)}.")
+        replaced_end = session.ended_at  # ended on the device before the cutoff, synchronised after it
     if at < session.started_at:
         raise Conflict("Overtime cannot end before it started.")
+    if replaced_end is None and close_overdue_overtime(session, at, cs, request):
+        return session
     _finish(session, at, OvertimeStatus.COMPLETED, OvertimeSession.EndReason.MANUAL)
     minutes = session.duration_seconds // 60
     notify(
@@ -426,17 +451,60 @@ def end_overtime(request, at=None, source=SessionSource.ONLINE):
         request,
         "OVERTIME_COMPLETED",
         obj=session,
-        metadata={"duration_seconds": session.duration_seconds, "source": source},
+        metadata={
+            "duration_seconds": session.duration_seconds,
+            "source": source,
+            **({"replaced_automatic_end": replaced_end} if replaced_end else {}),
+        },
     )
+    if replaced_end is not None:
+        notify(
+            _overtime_admins(employee),
+            Notification.Type.OVERTIME_COMPLETED,
+            f"{employee.user.full_name}'s overtime was corrected",
+            f"It was closed automatically on {session.date:%d %b %Y}, but the employee had ended it offline at "
+            f"{_fmt(session.ended_at, cs)}. Corrected overtime: {_hours(session.duration_seconds)}.",
+            obj=session,
+        )
     return session
 
 
-def auto_stop_overtime(session, at, cs, request=None):
-    """Inactivity rule for overtime. Idempotent (only an ACTIVE session is stopped). Restarting
-    needs a new declaration (and approval, when required): a stopped session never resumes."""
+def _hours(seconds):
+    return f"{seconds // 3600}h {seconds % 3600 // 60:02d}m"
+
+
+def _overtime_admins(employee):
+    """HR / Admin who decide overtime, without the employee concerned."""
+    return [u for u in users_with_permission("overtime.approve") if u.pk != employee.user_id]
+
+
+def _closed_at_cutoff(employee):
+    """The employee's latest ended overtime, if the day-end rule closed it."""
+    last = (
+        OvertimeSession.objects.select_for_update()
+        .filter(employee=employee, status__in=OVERTIME_ENDED)
+        .order_by("-ended_at")
+        .first()
+    )
+    return last if last is not None and last.end_reason == OvertimeSession.EndReason.DAY_END_CUTOFF else None
+
+
+def close_overdue_overtime(session, now, cs, request=None):
+    """Day-end rule: close a session that reached 23:59 company time on the day it started, at
+    exactly that time. Idempotent; the caller holds the row lock. True when it closed it."""
+    cutoff = overtime_cutoff(session.started_at, cs)
+    if now < cutoff:
+        return False
+    return auto_stop_overtime(session, cutoff, cs, request, reason=OvertimeSession.EndReason.DAY_END_CUTOFF)
+
+
+def auto_stop_overtime(session, at, cs, request=None, reason=OvertimeSession.EndReason.OVERTIME_INACTIVITY_TIMEOUT):
+    """Automatic end of overtime (inactivity or day end). Idempotent (only an ACTIVE session is
+    stopped). Restarting needs a new declaration (and approval, when required): a stopped
+    session never resumes."""
     if session.status != OvertimeStatus.ACTIVE:
         return False
-    _finish(session, at, OvertimeStatus.AUTO_STOPPED, OvertimeSession.EndReason.OVERTIME_INACTIVITY_TIMEOUT)
+    _finish(session, at, OvertimeStatus.AUTO_STOPPED, reason)
     audit.record(
         request,
         "OVERTIME_AUTO_STOPPED",
@@ -448,6 +516,26 @@ def auto_stop_overtime(session, at, cs, request=None):
         },
         actor=None,
     )
+    if reason == OvertimeSession.EndReason.DAY_END_CUTOFF:
+        ended = f"{_fmt(session.ended_at, cs)} on {session.date:%d %b %Y}"
+        total = _hours(session.duration_seconds)
+        notify(
+            [session.employee.user],
+            Notification.Type.OVERTIME_AUTO_STOPPED,
+            "Your overtime was closed automatically",
+            f"It was still running at the end of the day, so it was closed at {ended}. Recorded overtime: {total}. "
+            "If you stopped earlier, tell HR.",
+            obj=session,
+        )
+        notify(
+            _overtime_admins(session.employee),
+            Notification.Type.OVERTIME_AUTO_STOPPED,
+            f"{session.employee.user.full_name}'s overtime was closed automatically",
+            f"It was not ended by the employee and was closed at {ended}. Recorded overtime: {total}. "
+            "Please check that this is right.",
+            obj=session,
+        )
+        return True
     notify(
         [session.employee.user],
         Notification.Type.OVERTIME_AUTO_STOPPED,

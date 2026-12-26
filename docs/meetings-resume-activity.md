@@ -46,6 +46,10 @@ Permission `meetings.manage` (HR Admin, Super Admin) creates, edits, starts, end
 
 ## Automatic check-out and Resume Work
 
+> **Off by default since 2026-12-26 (owner decision).** `inactivity_timeout_minutes` is empty, so nobody is
+> checked out for inactivity. The steps below apply only if HR sets a limit again (shown for 30 minutes), and to
+> earlier inactivity check-outs that still wait for Resume Work.
+
 1. After 30 minutes without activity (`inactivity_timeout_minutes`) the session is checked out with reason
    `INACTIVITY_TIMEOUT` at *last activity + 30 min* (audit `ATTENDANCE_AUTO_CHECKOUT`, notification). A
    `NonWorkingPeriod` starts at that time.

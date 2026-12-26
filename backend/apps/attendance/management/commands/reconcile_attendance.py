@@ -1,5 +1,6 @@
 """Apply the time-based attendance rules for everyone (break allowance, inactivity check-out,
-overtime auto-stop). Idempotent; schedule it every few minutes (systemd timer / Task Scheduler).
+overtime auto-stop, overtime closure at 23:59 company time). Idempotent, and safe after downtime: a late
+run records the times the rules define. Schedule it every few minutes (systemd timer / Task Scheduler).
 The same rules also run whenever an employee's browser reports activity or loads the session."""
 
 from django.core.management.base import BaseCommand

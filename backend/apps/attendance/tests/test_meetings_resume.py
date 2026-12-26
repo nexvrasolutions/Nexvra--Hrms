@@ -85,6 +85,12 @@ def reconcile(moment):
         call_command("reconcile_attendance", stdout=mock.Mock())
 
 
+@pytest.fixture(autouse=True)
+def _inactivity_rule_on(configure):
+    """The rule is off by default; these scenarios cover how it works when HR sets a limit."""
+    configure(inactivity_timeout_minutes=30)
+
+
 @pytest.fixture
 def hr(org, client_for):
     return client_for(org["hr"])

@@ -5,10 +5,14 @@ session cookie lived exactly SESSION_COOKIE_AGE (8 hours) from sign-in and was n
 People who signed in at 9-10 AM were signed out at 5-6 PM while still working; their browser then
 stopped reporting activity, so the 30-minute inactivity rule checked them out.
 
-Now the 8 hours are an *idle* limit: every authenticated request that reflects use restarts it.
+Now SESSION_COOKIE_AGE (30 days by default) is an *idle* limit: every authenticated request that
+reflects use restarts it.
 The session row is rewritten at most once per SESSION_RENEW_SECONDS, not on every request.
 Background polls (the notification badge, the work-session state refresh, unread counters) do
-not count as use, so a browser left open and unattended still signs out after 8 idle hours.
+not count as use, so a browser left open and unattended still signs out once the idle limit has passed.
+
+This is separate from the 30-minute attendance inactivity rule (apps.attendance.activity), which
+checks the work session out but never touches the login session.
 """
 
 from django.conf import settings
