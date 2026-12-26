@@ -36,6 +36,7 @@ export function EmployeeSearch<T extends Colleague = Colleague>({
   perms = DEPARTMENT_SEARCH,
   emptyText = "No colleagues found in your department.",
   taken = [],
+  takenText = "Already chosen",
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -51,6 +52,7 @@ export function EmployeeSearch<T extends Colleague = Colleague>({
   emptyText?: string;
   /** Employee ids that were already chosen: shown, but cannot be chosen again. */
   taken?: number[];
+  takenText?: string;
 }) {
   const { can } = useAuth();
   const allowed = can(...perms);
@@ -206,7 +208,7 @@ export function EmployeeSearch<T extends Colleague = Colleague>({
                           {employee.department ? ` · ${employee.department.name}` : ""}
                         </span>
                       </span>
-                      {taken.includes(employee.id) && <Badge>Already chosen</Badge>}
+                      {taken.includes(employee.id) && <Badge>{takenText}</Badge>}
                     </button>
                   </li>
                 );

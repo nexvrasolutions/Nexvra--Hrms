@@ -15,6 +15,7 @@ class Notification(models.Model):
         TASK_RESPONSE = "TASK_RESPONSE", "Task response"
         TASK_COMPLETED = "TASK_COMPLETED", "Task completed"
         TASK_CANCELLED = "TASK_CANCELLED", "Task cancelled"
+        TASK_REASSIGNED = "TASK_REASSIGNED", "Task given to another employee"
         TASK_REQUEST_CREATED = "TASK_REQUEST_CREATED", "Task request needs approval"
         TASK_REQUEST_APPROVED = "TASK_REQUEST_APPROVED", "Task request approved"
         TASK_REQUEST_REJECTED = "TASK_REQUEST_REJECTED", "Task request rejected"

@@ -23,6 +23,7 @@ const MUTE_LABELS: Record<string, string> = {
   TASK_REMINDER: "Task reminders",
   TASK_RESPONSE: "Task responses",
   TASK_COMPLETED: "Task completions",
+  TASK_REASSIGNED: "Tasks given to somebody else",
   TASK_REQUEST_CREATED: "Task approvals",
   TASK_REQUEST_APPROVED: "Task request decisions",
   TASK_REQUEST_REJECTED: "Task request decisions",

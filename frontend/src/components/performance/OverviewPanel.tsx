@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Badge, Card, CardHeader, StatCard } from "@/components/ui/Display";
 import { FilterSelect, TextField } from "@/components/ui/Field";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/ui/States";
 import { TBody, THead, Table, Td, Th } from "@/components/ui/Table";
+import { useAuth } from "@/lib/auth";
 import { MONTHS, fmtDate, fmtMinutes, fmtPeriod } from "@/lib/format";
 import { useResource } from "@/lib/hooks";
 import {
@@ -235,6 +237,7 @@ export function OverviewPanel() {
 }
 
 export function DepartmentTable({ rows }: { rows: Overview["departments"] }) {
+  const { can } = useAuth();
   return (
     <Table>
       <THead>
@@ -244,7 +247,9 @@ export function DepartmentTable({ rows }: { rows: Overview["departments"] }) {
       <TBody>
         {rows.map((d) => (
           <tr key={d.department?.id ?? 0}>
-            <Td className="font-medium text-primary">{d.department?.name ?? "No department"}</Td>
+            <Td>
+              <Link href={`/tasks?tab=${can("tasks.view_all") ? "all" : "team"}&department=${d.department?.id ?? "none"}`} title="Open the department's tasks" className="font-medium text-primary hover:underline">{d.department?.name ?? "No department"}</Link>
+            </Td>
             {[d.employees, count(d.score), d.present_days, count(d.absent_days), d.leave_days, count(d.late_arrivals), count(d.early_departures), fmtMinutes(d.worked_minutes), fmtMinutes(d.overtime_minutes), d.tasks_assigned, d.tasks_completed, d.tasks_pending, d.tasks_overdue].map((v, i) => <Td key={i} className="text-right">{v}</Td>)}
           </tr>
         ))}

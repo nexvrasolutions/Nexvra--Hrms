@@ -76,6 +76,7 @@ export const NOTIFICATION_CATEGORY: Record<string, NotificationCategory> = {
   TASK_RESPONSE: "task",
   TASK_COMPLETED: "task",
   TASK_CANCELLED: "task",
+  TASK_REASSIGNED: "task",
   TASK_REQUEST_CREATED: "task",
   TASK_REQUEST_APPROVED: "task",
   TASK_REQUEST_REJECTED: "task",

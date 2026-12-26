@@ -143,7 +143,8 @@ test("task time comes from start, pause, resume and completion, then the work is
   await expect(dialog.getByText("Timer running")).toBeVisible();
   await page.waitForTimeout(1500);
   await dialog.getByRole("button", { name: "Pause work" }).click();
-  await expect(dialog.getByText("< 1m")).toBeVisible();
+  await expect(dialog.getByRole("definition").filter({ hasText: "< 1m" })).toBeVisible(); // the total
+  await expect(dialog.getByRole("region", { name: "Work periods" })).toContainText("< 1m");
   await expect(dialog.getByText("Timer running")).toHaveCount(0);
 
   // Signing out of the app is not a check-out.

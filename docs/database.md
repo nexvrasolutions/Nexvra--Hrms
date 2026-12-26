@@ -100,6 +100,7 @@ Payslip totals and item names are deliberate snapshots, so a finalized payslip n
 | `Task` (performance) | `category` (PROTECT), `complexity`, `review_status`, `review_note`, `reviewed_by`, `reviewed_at`, `time_tracked`, `needs_validation` | index (`assigned_to`, `completed_at`) |
 | `TaskCategory` | `name`, `is_active` | `name` unique |
 | `TaskTimeEntry` | `task`, `employee`, `started_at`, `ended_at`, `end_reason` | at most one running entry per task |
+| `TaskReassignment` | `task`, `from_employee`, `to_employee`, `reassigned_by`, `reason`, `official`, `created_at` | from and to differ; never edited. `Task.reassigned_at` = the last one |
 | `TaskResponse` | `task`, `author`, `message`, `created_at` | ordered by time |
 
 ### messaging

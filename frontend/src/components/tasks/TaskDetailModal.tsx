@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, CheckCircle2, Pencil, Play, XCircle } from "@/components/ui/icons";
+import { Bell, CheckCircle2, Pencil, Play, Users, XCircle } from "@/components/ui/icons";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge, DetailList } from "@/components/ui/Display";
@@ -8,11 +8,13 @@ import { SelectField, TextAreaField, TextField } from "@/components/ui/Field";
 import { ConfirmDialog, Modal, useToast } from "@/components/ui/Overlay";
 import { Alert, ErrorState, Loading } from "@/components/ui/States";
 import { api } from "@/lib/api";
-import { fmtDateTime, humanize, istToISO } from "@/lib/format";
+import { fmtDateTime, fmtTime, humanize, istToISO } from "@/lib/format";
 import { useAction, useResource } from "@/lib/hooks";
+import { TBody, THead, Table, Td, Th } from "@/components/ui/Table";
 import { duration } from "@/lib/performance";
 import type { Paginated, Task, TaskCategory, TaskHistoryEntry } from "@/lib/types";
 import { COMPLEXITIES, PRIORITIES, PriorityBadge, TaskStatusBadge, handleOf } from "./TaskBadges";
+import { ReassignTask } from "./ReassignTask";
 
 /** Only recorded events count; a task without them says so instead of showing a guess. */
 function workTime(task: Task) {
@@ -23,8 +25,63 @@ function workTime(task: Task) {
 
 function changeText({ field, from, to }: TaskHistoryEntry["changes"][number]) {
   const show = (v: unknown) =>
-    v === null || v === "" ? "empty" : typeof v === "boolean" ? (v ? "yes" : "no") : /_date$/.test(field) ? fmtDateTime(String(v)) : field === "priority" || field === "complexity" || field === "review_status" ? humanize(String(v)) : String(v);
-  return `${humanize(field)}: ${show(from)} → ${show(to)}`;
+    v === null || v === "" ? "empty" : typeof v === "boolean" ? (v ? "yes" : "no") : /_date$/.test(field) ? fmtDateTime(String(v)) : field === "priority" || field === "complexity" || field === "review_status" || field === "status" ? humanize(String(v)) : String(v);
+  return `${field === "assigned_to" ? "Employee" : humanize(field)}: ${show(from)} → ${show(to)}`;
+}
+
+const END_REASON = {
+  "": "Still working",
+  PAUSED: "Paused",
+  COMPLETED: "Completed",
+  CANCELLED: "Task cancelled",
+  CHECKOUT: "Checked out, or overtime ended",
+  DAY_END: "End of the day (no check-out)",
+  REASSIGNED: "Given to another employee",
+};
+
+function WorkPeriods({ periods }: { periods: NonNullable<Task["work_periods"]> }) {
+  if (!periods.length) return null;
+  return (
+    <section aria-label="Work periods">
+      <h3 className="mb-2 text-sm font-semibold text-primary">Work periods</h3>
+      <Table>
+        <THead><Th>Employee</Th><Th>Period</Th><Th>Counted time</Th><Th>Stopped because</Th></THead>
+        <TBody>
+          {periods.map((p) => (
+            <tr key={p.id}>
+              <Td className="!whitespace-normal">{p.employee.full_name}</Td>
+              {/* A period never passes midnight: forgotten timers stop at 11:59 PM. */}
+              <Td>
+                {fmtDateTime(p.started_at)}
+                <span className="block text-xs text-on-surface-variant">{p.ended_at ? `to ${fmtTime(p.ended_at)}` : "still running"}</span>
+              </Td>
+              <Td>{p.seconds === null ? "Unknown (no check-out)" : duration(p.seconds)}</Td>
+              <Td className="!whitespace-normal">{END_REASON[p.end_reason]}</Td>
+            </tr>
+          ))}
+        </TBody>
+      </Table>
+      <p className="mt-1 text-xs text-on-surface-variant">Breaks, meetings and time outside attendance are not counted.</p>
+    </section>
+  );
+}
+
+function Reassignments({ rows }: { rows: NonNullable<Task["reassignments"]> }) {
+  if (!rows.length) return null;
+  return (
+    <section aria-label="Reassignments">
+      <h3 className="text-sm font-semibold text-primary">Reassignments</h3>
+      <ul className="mt-2 space-y-2">
+        {rows.map((r) => (
+          <li key={r.id} className="rounded-lg bg-surface-container px-3 py-2 text-sm text-on-surface">
+            <p>{r.from?.full_name ?? "—"} → {r.to?.full_name ?? "—"}</p>
+            <p className="break-words">Reason: {r.reason}</p>
+            <p className="mt-1 text-xs text-on-surface-variant">{r.by ? handleOf(r.by) : "—"} · {fmtDateTime(r.at)}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /** Who did what with this task, loaded only when somebody wants to see it. */
@@ -46,6 +103,7 @@ function TaskHistory({ taskId }: { taskId: number }) {
                 <span className="font-medium text-primary">{entry.label}</span>
                 {entry.by && ` by ${entry.by}`}
               </p>
+              {entry.note && <p className="break-words text-xs text-on-surface">{entry.note}</p>}
               {entry.changes.map((change) => (
                 <p key={change.field} className="break-words text-xs text-on-surface-variant">{changeText(change)}</p>
               ))}
@@ -68,6 +126,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: { taskId: number
   const [complexity, setComplexity] = useState("");
   const categories = useResource<Paginated<TaskCategory>>(editing ? "/api/tasks/categories/" : null, { page_size: 100 });
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [reassigning, setReassigning] = useState(false);
   const [reason, setReason] = useState("");
   const action = useAction();
 
@@ -77,6 +136,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: { taskId: number
     setComplexity("");
     setEditing(false);
     setCancelOpen(false);
+    setReassigning(false);
     setReason("");
     action.setError(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,13 +249,14 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: { taskId: number
                   { label: "Starts", value: task.start_date ? fmtDateTime(task.start_date) : "—" },
                   { label: "Deadline", value: task.due_date ? fmtDateTime(task.due_date) : "—" },
                   { label: "Created", value: fmtDateTime(task.created_at) },
+                  ...(task.reassignments?.length ? [{ label: "Assigned to this employee", value: fmtDateTime(task.assigned_at ?? task.created_at) }] : []),
                   { label: "Acknowledged", value: fmtDateTime(task.acknowledged_at) },
                   { label: "Responded", value: fmtDateTime(task.responded_at) },
                   { label: "Completed", value: fmtDateTime(task.completed_at) },
                   { label: "Complexity", value: task.complexity ? humanize(task.complexity) : "Not set" },
                   // Null: the viewer only assigned the task, so working time is not theirs to see.
                   ...(task.work_time === null ? [] : [{ label: "Recorded work time", value: workTime(task) }]),
-                  ...(task.review_status ? [{ label: "Quality review", value: `${humanize(task.review_status)}${task.reviewed_by ? ` by ${handleOf(task.reviewed_by)}` : ""}${task.review_note ? ` — ${task.review_note}` : ""}` }] : []),
+                  ...(task.review_status ? [{ label: "Quality review", value: `${humanize(task.review_status)}${task.reviewed_by ? ` by ${handleOf(task.reviewed_by)}` : ""}${task.reviewed_at ? `, ${fmtDateTime(task.reviewed_at)}` : ""}${task.review_note ? ` — ${task.review_note}` : ""}` }] : []),
                   // Empty (not null): the viewer may see reviews, and there is none yet.
                   ...(task.needs_validation && task.status === "COMPLETED" && task.review_status === "" ? [{ label: "Quality review", value: "Waiting for HR or the manager. Not counted in performance yet." }] : []),
                   ...(task.cancelled_at ? [{ label: "Cancelled", value: `${fmtDateTime(task.cancelled_at)}${task.cancel_reason ? ` — ${task.cancel_reason}` : ""}` }] : []),
@@ -221,6 +282,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: { taskId: number
               <p className="mt-1 text-sm text-on-surface-variant">No response yet.</p>
             )}
           </section>
+
+          <WorkPeriods periods={task.work_periods ?? []} />
+          <Reassignments rows={task.reassignments ?? []} />
 
           <TaskHistory key={`${task.id}-${task.updated_at}`} taskId={task.id} />
 
@@ -293,25 +357,46 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: { taskId: number
             </section>
           )}
 
-          {task.can_manage && !editing && (
+          {reassigning && (
+            <ReassignTask
+              task={task}
+              onClose={() => setReassigning(false)}
+              onDone={() => {
+                setReassigning(false);
+                reload();
+                onChanged();
+              }}
+            />
+          )}
+
+          {(task.can_manage || task.can_reassign) && !editing && !reassigning && (
             <div className="flex flex-wrap gap-2 border-t border-surface-container-high/40 pt-4">
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<Pencil className="h-4 w-4" />}
-                onClick={() => {
-                  setEdit({ title: task.title, description: task.description, priority: task.priority, start_date: task.start_date?.slice(0, 10) ?? "", due_date: task.due_date?.slice(0, 10) ?? "", category: String(task.category?.id ?? ""), complexity: task.complexity ?? "" });
-                  setEditing(true);
-                }}
-              >
-                Edit
-              </Button>
-              <Button size="sm" variant="secondary" icon={<Bell className="h-4 w-4" />} loading={action.pending} onClick={() => void act("remind/", {}, "Reminder sent.")}>
-                Send reminder
-              </Button>
-              <Button size="sm" variant="danger" icon={<XCircle className="h-4 w-4" />} onClick={() => setCancelOpen(true)}>
-                Cancel task
-              </Button>
+              {task.can_reassign && (
+                <Button size="sm" variant="secondary" icon={<Users className="h-4 w-4" />} onClick={() => setReassigning(true)}>
+                  Reassign
+                </Button>
+              )}
+              {task.can_manage && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Pencil className="h-4 w-4" />}
+                    onClick={() => {
+                      setEdit({ title: task.title, description: task.description, priority: task.priority, start_date: task.start_date?.slice(0, 10) ?? "", due_date: task.due_date?.slice(0, 10) ?? "", category: String(task.category?.id ?? ""), complexity: task.complexity ?? "" });
+                      setEditing(true);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<Bell className="h-4 w-4" />} loading={action.pending} onClick={() => void act("remind/", {}, "Reminder sent.")}>
+                    Send reminder
+                  </Button>
+                  <Button size="sm" variant="danger" icon={<XCircle className="h-4 w-4" />} onClick={() => setCancelOpen(true)}>
+                    Cancel task
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>

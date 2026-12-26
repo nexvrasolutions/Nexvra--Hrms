@@ -17,7 +17,7 @@ from apps.notifications.models import Notification
 from apps.notifications.services import notify
 
 from . import timing
-from .models import Task, TaskResponse, TaskTimeEntry
+from .models import Task, TaskReassignment, TaskResponse, TaskTimeEntry
 
 EDITABLE_FIELDS = ["title", "description", "priority", "start_date", "due_date", "requires_response",
                    "category", "complexity"]
@@ -124,7 +124,7 @@ def _assert_assignee(user, task):
         raise PermissionDenied("Only the assigned employee can do this.")
 
 
-def _assert_can_manage(user, task):
+def assert_can_manage(user, task):
     if task.assigned_to.user_id == user.pk and not user.is_super_admin:
         raise PermissionDenied("You cannot manage a task assigned to you.")
     if not manageable_by(user, task):
@@ -271,9 +271,11 @@ def _create(request, employee, data, looked_up_by, batch=None):
 @transaction.atomic
 def update(request, task, data):
     task = _lock(task)
-    _assert_can_manage(request.user, task)
+    assert_can_manage(request.user, task)
     _assert_open(task, "edited")
-    fields = [f for f in EDITABLE_FIELDS if f in data]
+    fields = [f for f in EDITABLE_FIELDS if f in data and data[f] != getattr(task, f)]
+    if not fields:
+        return task  # nothing changed, so the history says nothing either
     if data.get("requires_response") and not task.requires_response:
         _response_rule(request.user, task.assigned_to, True)
     before = audit.snapshot(task, fields)
@@ -284,10 +286,92 @@ def update(request, task, data):
     return task
 
 
+def can_reassign(user, task):
+    """HR and Super Admin: any task. A manager: tasks of their own direct reports. Nobody else,
+    not even the person who assigned the task."""
+    if user.has_permission("tasks.manage"):
+        return True
+    manager = task.assigned_to.manager
+    return user.has_permission("tasks.approve_team") and manager is not None and manager.user_id == user.pk
+
+
+@transaction.atomic
+def reassign(request, task, data):
+    """Give an open task to another employee, who starts it from the beginning. Recorded work time,
+    responses and history stay with the person they came from."""
+    task = _lock(task)
+    user, previous = request.user, task.assigned_to
+    if not can_reassign(user, task):
+        raise PermissionDenied("Only HR, or a manager within their own team, can give this task to somebody else.")
+    _assert_open(task, "given to somebody else")
+    if data.get("current_employee_id") not in (None, previous.pk):
+        raise Conflict("Somebody else has just reassigned this task. Reload it first.")
+    employee, field = resolve_assignee(data.get("employee_code"), data.get("username"), data.get("employee_id"))
+    if employee.pk == previous.pk:
+        raise ValidationError({field: ["This employee already has the task."]})
+    if employee.user_id == user.pk:
+        raise ValidationError({field: ["You cannot assign a task to yourself."]})
+    if not user.has_permission("tasks.manage") and (employee.manager is None or employee.manager.user_id != user.pk):
+        raise PermissionDenied("You can only give this task to somebody in your own team.")
+    now = timezone.now()
+    due_date = data.get("due_date") or task.due_date
+    if due_date is not None and due_date < now:
+        raise ValidationError({"due_date": ["The deadline has passed. Set a new deadline for the new employee."]})
+    if due_date is not None and task.start_date is not None and due_date < task.start_date:
+        raise ValidationError({"due_date": ["The deadline must be after the start date."]})
+
+    name = lambda e: f"{e.user.full_name} ({e.employee_code})"  # noqa: E731
+    official = is_official(user, employee)
+    changes = {"assigned_to": [name(previous), name(employee)]}
+    if task.status != Task.Status.PENDING:
+        changes["status"] = [task.status, Task.Status.PENDING]
+    if due_date != task.due_date:
+        changes["due_date"] = [task.due_date, due_date]
+    kept = {"previous_acknowledged_at": task.acknowledged_at, "previous_responded_at": task.responded_at}
+    timing.close_task(task, now, TaskTimeEntry.EndReason.REASSIGNED)
+    TaskReassignment.objects.create(task=task, from_employee=previous, to_employee=employee, reassigned_by=user,
+                                    reason=data["reason"], official=official, created_at=now)
+    task.assigned_to = employee
+    task.reassigned_at = now
+    task.due_date = due_date
+    task.status = Task.Status.PENDING
+    task.acknowledged_at = task.responded_at = None
+    task.response = ""  # every response stays in TaskResponse
+    task.time_tracked = False
+    # A colleague's task stays one; giving it to its own author does not make it official either.
+    task.needs_validation = task.needs_validation or not official or task.assigned_by_id == employee.user_id
+    task.save()
+    due = f" Due {due_date:%d %b %Y}." if due_date else ""
+    notify(
+        [employee.user],
+        Notification.Type.TASK_ASSIGNED,
+        f"{handle(employee.user)}, {assigner_name(user)} gave you a task: {task.title}",
+        f"It was assigned to {previous.user.full_name} before. Reason: {data['reason']}.{due}",
+        obj=task,
+    )
+    # No link: the task is no longer theirs to open.
+    notify(
+        [previous.user],
+        Notification.Type.TASK_REASSIGNED,
+        f"Task given to somebody else: {task.title}",
+        f"{assigner_name(user)} gave it to {employee.user.full_name}. Reason: {data['reason']}. "
+        "Your recorded work time stays yours.",
+    )
+    audit.record(
+        request,
+        "TASK_REASSIGNED",
+        obj=task,
+        changes=changes,
+        metadata={"from_employee": previous.pk, "to_employee": employee.pk, "reason": data["reason"],
+                  "needs_validation": task.needs_validation, **{k: v for k, v in kept.items() if v}},
+    )
+    return task
+
+
 @transaction.atomic
 def cancel(request, task, reason=""):
     task = _lock(task)
-    _assert_can_manage(request.user, task)
+    assert_can_manage(request.user, task)
     _assert_open(task, "cancelled")
     previous = task.status
     task.status = Task.Status.CANCELLED
@@ -312,7 +396,7 @@ def cancel(request, task, reason=""):
 @transaction.atomic
 def remind(request, task):
     task = _lock(task)
-    _assert_can_manage(request.user, task)
+    assert_can_manage(request.user, task)
     _assert_open(task, "reminded about")
     notify(
         [task.assigned_to.user],

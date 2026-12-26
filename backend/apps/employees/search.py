@@ -110,12 +110,15 @@ def search_result(employee):
     }
 
 
-def search_assignees(viewer, query, limit=MAX_RESULTS):
+def search_assignees(viewer, query, limit=MAX_RESULTS, *, team_only=False, for_history=False):
     """Everyone who can be given a task, in every department (callers hold `tasks.assign` or
     `tasks.manage`). Matches name, @username, Employee ID and department; every word must match.
 
     A single letter only looks at names: "a" should list people called A..., not everybody whose
     Employee ID or department contains the letter. Name matches always come first.
+
+    `team_only`: direct reports of the viewer. `for_history`: whose tasks to look at, so people who
+    left and the viewer are included.
     """
     terms = (query or "").strip().lstrip("@").split()
     if not terms:
@@ -128,10 +131,13 @@ def search_assignees(viewer, query, limit=MAX_RESULTS):
             )
         else:
             matches &= _identity_filter([term]) | Q(department__name__icontains=term)
+    people = Employee.objects.select_related("user", "department", "designation", "manager").filter(matches)
+    if not for_history:
+        people = people.filter(employment_status__in=ACTIVE_STATUSES, user__is_active=True).exclude(user=viewer)
+    if team_only:
+        people = people.filter(Q(manager__user=viewer) | (Q(user=viewer) if for_history else Q()))
     return list(
-        Employee.objects.select_related("user", "department", "designation", "manager")
-        .filter(matches, employment_status__in=ACTIVE_STATUSES, user__is_active=True)
-        .exclude(user=viewer)
+        people
         .annotate(_rank=_name_rank(terms))
         .order_by("_rank", "user__first_name", "user__last_name", "employee_code")[: min(limit, MAX_RESULTS)]
     )

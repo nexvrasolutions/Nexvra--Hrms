@@ -394,7 +394,7 @@ def trends(employees, year, month, months):
 
 def task_rows(tasks, measured, since, until, now):
     out = []
-    for t in sorted(tasks, key=lambda t: t.created_at, reverse=True):
+    for t in sorted(tasks, key=lambda t: t.assigned_at, reverse=True):
         m = measured[t.pk]
         state = metrics.task_state(t, since, until, now)
         out.append({
@@ -405,7 +405,8 @@ def task_rows(tasks, measured, since, until, now):
             "priority": t.priority,
             "status": ("COMPLETED" if state["completed"] else "CANCELLED" if state["cancelled"]
                        else "OVERDUE" if state["overdue"] else t.status if t.is_open else "PENDING"),
-            "assigned_at": t.created_at,
+            "assigned_at": t.assigned_at,
+            "assigned_by": t.assigned_by.full_name if t.assigned_by_id else None,
             "due_date": t.due_date,
             "started_at": m["started_at"],
             "completed_at": t.completed_at,
@@ -488,11 +489,12 @@ def day_detail(employee, day):
             events.append({"kind": kind, "started_at": s, "ended_at": e, "label": ""})
     for s in employee.overtime_sessions.filter(date=day, started_at__isnull=False):
         events.append({"kind": "OVERTIME", "started_at": s.started_at, "ended_at": s.ended_at, "label": ""})
-    tasks = {e.task_id: e.task for e in timing.history([employee.pk], since, until).select_related("task")}
-    measured = timing.measure(tasks.values())
-    for pk, task in tasks.items():
-        for s, e in intervals.intersect(measured[pk]["intervals"], [(since, until)]):
-            events.append({"kind": "TASK", "started_at": s, "ended_at": e, "label": task.title, "task": pk})
+    entries = list(timing.history([employee.pk], since, until).select_related("task"))
+    clipped = timing.clip(entries)
+    for entry in entries:
+        for s, e in intervals.intersect(clipped[entry.pk][0], [(since, until)]):
+            events.append({"kind": "TASK", "started_at": s, "ended_at": e, "label": entry.task.title,
+                           "task": entry.task_id})
     return {
         "date": day,
         "day": rows[0] if rows else None,

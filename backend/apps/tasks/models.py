@@ -51,7 +51,9 @@ class Task(TimeStampedModel):
         APPROVED = "APPROVED", "Approved"
         NEEDS_IMPROVEMENT = "NEEDS_IMPROVEMENT", "Needs improvement"
 
+    # Derived for display, never stored (see `display_status`).
     OVERDUE = "OVERDUE"
+    PAUSED = "PAUSED"
     OPEN_STATUSES = (Status.PENDING, Status.IN_PROGRESS)
 
     title = models.CharField(max_length=200)
@@ -96,6 +98,10 @@ class Task(TimeStampedModel):
         help_text="Assigned by a colleague: counts for performance only after HR or the manager reviewed it.",
     )
 
+    reassigned_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the current assignee took over from somebody else (TaskReassignment)."
+    )
+
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [
@@ -137,8 +143,33 @@ class Task(TimeStampedModel):
             now = CompanySettings.get_solo().now()
         return self.is_open and self.due_date is not None and self.due_date < now
 
+    @property
+    def assigned_at(self):
+        """Since when the task belongs to the current assignee."""
+        return self.reassigned_at or self.created_at
+
+    @property
+    def is_paused(self):
+        """In progress, work time was recorded for the current assignee, and no timer is running.
+        A task without any recorded time (older tasks) is simply in progress: nothing is guessed."""
+        if self.status != self.Status.IN_PROGRESS:
+            return False
+        if not hasattr(self, "timer_used"):  # lists add both values in one query (timing.with_timer)
+            running = set(
+                self.time_entries.filter(employee_id=self.assigned_to_id).values_list("ended_at__isnull", flat=True)
+            )
+            self.timer_used, self.timer_running = bool(running), True in running
+        return self.timer_used and not self.timer_running
+
+    def refresh_from_db(self, *args, **kwargs):
+        self.__dict__.pop("timer_used", None)
+        self.__dict__.pop("timer_running", None)
+        super().refresh_from_db(*args, **kwargs)
+
     def display_status(self, now=None):
-        return self.OVERDUE if self.is_overdue(now) else self.status
+        if self.is_overdue(now):
+            return self.OVERDUE
+        return self.PAUSED if self.is_paused else self.status
 
 
 class TaskTimeEntry(models.Model):
@@ -151,6 +182,7 @@ class TaskTimeEntry(models.Model):
         CANCELLED = "CANCELLED", "Task cancelled"
         CHECKOUT = "CHECKOUT", "Checked out / overtime ended"
         DAY_END = "DAY_END", "End of the day"
+        REASSIGNED = "REASSIGNED", "Task given to another employee"
 
     task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="time_entries")
     employee = models.ForeignKey("employees.Employee", on_delete=models.PROTECT, related_name="task_time_entries")
@@ -174,6 +206,32 @@ class TaskTimeEntry(models.Model):
 
     def __str__(self):
         return f"Task {self.task_id} {self.started_at:%Y-%m-%d %H:%M}"
+
+
+class TaskReassignment(models.Model):
+    """An open task given to another employee. Work time stays with the person who recorded it
+    (TaskTimeEntry.employee); this row keeps who had the task before."""
+
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="reassignments")
+    from_employee = models.ForeignKey("employees.Employee", on_delete=models.PROTECT, related_name="+")
+    to_employee = models.ForeignKey("employees.Employee", on_delete=models.PROTECT, related_name="+")
+    reassigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    reason = models.CharField(max_length=500)
+    official = models.BooleanField(help_text="It was this person's job to give the new employee work.")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(from_employee=models.F("to_employee")), name="task_reassigned_to_other"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Task {self.task_id}: {self.from_employee_id} -> {self.to_employee_id}"
 
 
 class TaskResponse(models.Model):

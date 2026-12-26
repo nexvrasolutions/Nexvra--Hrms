@@ -161,14 +161,17 @@ Categories: `OFFER_LETTER, APPOINTMENT_LETTER, CERTIFICATE, ID_DOCUMENT, PAYSLIP
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `` | — (scoped: own / team via `tasks.view_team` / all via `tasks.view_all`) | Filters: `status` (`PENDING`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, plus `OPEN` and derived `OVERDUE`), `priority`, `assigned_to`, `requires_response`, `mine`, `due_from`/`due_to`, `created_from`/`created_to`; search title / Employee ID / username / name |
+| GET | `` | — (scoped: own / team via `tasks.view_team` / all via `tasks.view_all`) | Filters: `status` (`PENDING`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, plus `OPEN` and the derived `OVERDUE`, `PAUSED`), `priority`, `assigned_to`, `employee` (has or had the task), `department` (id or `none`; has or had), `assigner` (name, @username, Employee ID), `requires_response`, `mine`, `team`, `assigned_by_me`, `due_from`/`due_to`, `completed_from`/`completed_to`, `assigned_from`/`assigned_to_date` (first assignment or a reassignment; with `employee`: to them), `created_from`/`created_to`. Dates include the last day. An unknown filter or status is a 400. Search: title, and name / username / Employee ID of the employee or the assigner |
+| GET | `summary/?group=department\|employee` | `tasks.view_team` / `tasks.view_all` | Counts per status for the same filters; each task counts for who has it now |
+| GET | `people/?q=` | `tasks.view_team` / `tasks.view_all` | Autocomplete for the `employee` filter, also people who left; managers: themselves and direct reports |
 | GET | `{id}/` | — (scoped) | Includes `responses[]` |
 | GET | `lookup/?employee_code=` **or** `?username=` | `tasks.manage` | Confirms who an identifier refers to (exactly one identifier) |
 | GET | `assignees/?q=` | `tasks.assign` / `tasks.manage` | Autocomplete over every department: name, @username, Employee ID, department. Max 20, identity fields plus `can_require_response`. |
 | POST | `` | `tasks.assign` / `tasks.manage` | `{employee_id` **or** `employee_code` **or** `username, title, description?, category?, complexity?, priority?, start_date?, due_date?, requires_response?}`. Not to yourself. Notifies the assignee. `requires_response` (blocks check-out) only for HR and the assignee's own manager. |
 | POST | `bulk/` | same | `{employee_id, tasks: [1-25 of the fields above]}` → 201 `{employee, count, tasks}`. All are saved, or none: 400 has `fields.tasks`, one entry per row, `{}` = fine. Same title + deadline as another row or an open task of this employee is refused. |
-| GET | `{id}/history/` | whoever can see the task | Who did what and when (from the audit log) |
-| PATCH | `{id}/` | `tasks.manage`, or the person who assigned it | `title, description, priority, due_date, requires_response` only (open tasks). The assignee can't be changed. |
+| GET | `{id}/history/` | whoever can see the task | Who did what and when (from the audit log), including automatic stops and reassignments (`note` = reason). The detail has `work_periods[]`, `reassignments[]`, `can_reassign`; working time of other people only for those who may see it |
+| PATCH | `{id}/` | `tasks.manage`, or the person who assigned it | `title, description, priority, due_date, requires_response` only (open tasks). Any other field is a 400; the assignee changes only with `reassign/`. |
+| POST | `{id}/reassign/` | `tasks.manage`: any task. `tasks.approve_team`: tasks of direct reports, to direct reports | `{employee_id` (or `employee_code` / `username`)`, reason, due_date?, current_employee_id?}`. 403 not allowed, 404 not visible, 409 finished task or `current_employee_id` is outdated, 400 no reason / same, exited or own account / passed deadline without a new one. The new employee starts at `PENDING`; recorded work time stays with the earlier one. `assignees/?q=&reassign=1` lists who may be chosen |
 | POST | `{id}/cancel/` `{reason?}`, `{id}/remind/` | `tasks.manage`, or the person who assigned it | Open tasks only; not tasks assigned to yourself (Super Admin excepted) |
 | POST | `{id}/start/`, `{id}/respond/` `{message}`, `{id}/complete/` `{message?}` | — (assignee only, else 403) | Completing a `requires_response` task needs a response first |
 | POST | `{id}/pause/`, `{id}/resume/` | — (assignee only) | Stop / start the work timer. `resume/` answers 409 when not checked in or in overtime. |
@@ -252,4 +255,4 @@ Rules and definitions: [performance.md](performance.md). MONITOR = `performance.
 
 ## Audit log — `/api/audit-logs/`
 
-`GET` only, `audit.view` (Super Admin). Filters: `actor`, `action` (case-insensitive), `entity_type`, `entity_id`, `date_from`, `date_to`; search on actor email/action. POST/PATCH/DELETE → 405.
+`GET` only, `audit.view` (Super Admin). Filters: `actor`, `action` (case-insensitive), `entity_type`, `entity_id`, `date_from`, `date_to`; search on person (name, email, Employee ID), task title and action. Task entries have `subject{title, employee, employee_code, task_id}`. POST/PATCH/DELETE → 405.

@@ -127,7 +127,18 @@ The flow tests create uniquely named `e2e-*` / `ui-*@example.test` employees and
 
 New E2E flows create their own uniquely named employees through the HR API, so they can run any number of times per day.
 
-## Latest run: fair scores and employee exit (2026-12-26)
+## Latest run: task monitoring and reassignment (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 632 passed, run in two parallel parts; `ruff` clean; no missing migrations |
+| Frontend Vitest | 293 passed (39 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 98 passed (30 api + 68 ui), no 5xx answers |
+| Migrations | tasks 0006 and notifications 0009 rolled back and applied again on a filled test database; every other table unchanged |
+
+Rolling back tasks 0006 deletes the reassignment records; the audit log keeps them.
+
+## Earlier run: fair scores and employee exit (2026-12-26)
 
 | Check | Result |
 |---|---|
@@ -155,6 +166,8 @@ New: `apps/performance/tests/test_integrity.py`, exit tests in `apps/employees/t
 | Playwright e2e | 91 passed (api + ui), no 5xx answers from the backend |
 
 New files: `apps/performance/tests`, `apps/tasks/tests/test_task_timing.py`, `apps/accounts/tests/test_theme.py`, `components/performance/performance.test.tsx`, `components/layout/ThemeSync.test.tsx`, `tests/e2e/api/performance.spec.ts`, `tests/e2e/ui/performance.spec.ts`. Set `SHOTS=<folder>` to save screenshots of the new screens.
+
+Task monitoring and reassignment (2026-12-26): `apps/tasks/tests/test_monitoring.py`, `components/tasks/TaskTable.test.tsx`, `components/tasks/TaskDetailModal.test.tsx`, `tests/e2e/ui/task-monitoring.spec.ts`.
 
 Task assignment and devices (2026-12-26): `apps/tasks/tests/test_assignment.py`, `apps/accounts/tests/test_devices.py`, `components/tasks/AssignTaskModal.test.tsx`, `components/layout/ReauthDialog.test.tsx`, `components/employees/DevicesCard.test.tsx`, `tests/e2e/ui/task-assignment.spec.ts`, `tests/e2e/ui/devices.spec.ts`.
 

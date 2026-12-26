@@ -1,6 +1,7 @@
 "use client";
 
 import { ScrollText } from "@/components/ui/icons";
+import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
 import { RequirePermission } from "@/components/layout/AppShell";
 import { Card, PageHeader } from "@/components/ui/Display";
@@ -45,7 +46,7 @@ function AuditContent() {
       <PageHeader title="Audit log" description="Append-only record of sign-ins and important HR actions. Read-only." />
       <Card>
         <div className="flex flex-col gap-3 border-b border-surface-container-high/40 p-4 sm:flex-row sm:items-center">
-          <SearchInput label="Search actor, action or entity" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <SearchInput label="Search person, task or action" value={search} onChange={(e) => setSearch(e.target.value)} />
           <input type="date" aria-label="From" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="h-10 rounded-lg border border-surface-container-high px-2 text-sm" />
           <input type="date" aria-label="To" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="h-10 rounded-lg border border-surface-container-high px-2 text-sm" />
         </div>
@@ -62,7 +63,7 @@ function AuditContent() {
                 <Th>When</Th>
                 <Th>Actor</Th>
                 <Th>Action</Th>
-                <Th>Entity</Th>
+                <Th>Record</Th>
                 <Th>IP address</Th>
               </THead>
               <TBody>
@@ -70,9 +71,24 @@ function AuditContent() {
                   <Fragment key={log.id}>
                     <tr className="cursor-pointer hover:bg-surface-container" onClick={() => setOpen(open === log.id ? null : log.id)} aria-expanded={open === log.id}>
                       <Td>{fmtDateTime(log.created_at)}</Td>
-                      <Td>{log.actor_email || <span className="text-outline">system / anonymous</span>}</Td>
+                      <Td>
+                        {log.actor_name && <span className="block font-medium text-primary">{log.actor_name}</span>}
+                        {log.actor_email || <span className="text-outline">system / anonymous</span>}
+                      </Td>
                       <Td className="font-medium text-primary">{humanize(log.action)}</Td>
-                      <Td className="font-code-mono text-code-mono text-on-surface-variant">
+                      <Td className="max-w-xs whitespace-normal font-code-mono text-code-mono text-on-surface-variant">
+                        {log.subject && (
+                          <span className="block font-body-md text-body-md">
+                            {log.subject.task_id ? (
+                              <Link href={`/tasks?task=${log.subject.task_id}`} className="font-medium text-primary hover:underline" onClick={(e) => e.stopPropagation()}>
+                                {log.subject.title}
+                              </Link>
+                            ) : (
+                              log.subject.title
+                            )}
+                            {log.subject.employee && <span className="block text-body-sm">Now with {log.subject.employee} ({log.subject.employee_code})</span>}
+                          </span>
+                        )}
                         {log.entity_type ? `${log.entity_type} #${log.entity_id}` : "—"}
                       </Td>
                       <Td className="font-code-mono text-code-mono text-on-surface-variant">{log.ip_address ?? "—"}</Td>

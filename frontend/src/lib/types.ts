@@ -410,7 +410,12 @@ export interface Task {
   start_date: string | null;
   due_date: string | null;
   status: TaskStatus;
-  display_status: TaskStatus | "OVERDUE";
+  display_status: TaskStatus | "OVERDUE" | "PAUSED";
+  /** Started, and nobody is working on it now. */
+  is_paused?: boolean;
+  /** When the current employee got it (the creation, or the last reassignment). */
+  assigned_at?: string;
+  previous_assignees?: EmployeeRef[];
   is_overdue: boolean;
   requires_response: boolean;
   assigned_to: (EmployeeRef & { department?: string | null }) | null;
@@ -443,6 +448,17 @@ export interface Task {
   };
   reviewed_by?: UserRef | null;
   can_review?: boolean;
+  can_reassign?: boolean;
+  reassignments?: { id: number; from: EmployeeRef | null; to: EmployeeRef | null; by: UserRef | null; reason: string; at: string }[];
+  /** Only the periods the viewer may see. `seconds` null: unknown while the day has no check-out. */
+  work_periods?: {
+    id: number;
+    employee: Pick<EmployeeRef, "id" | "full_name" | "employee_code">;
+    started_at: string;
+    ended_at: string | null;
+    end_reason: "" | "PAUSED" | "COMPLETED" | "CANCELLED" | "CHECKOUT" | "DAY_END" | "REASSIGNED";
+    seconds: number | null;
+  }[];
   /** Reviewer only: tasks these two people gave each other the other way round (90 days). */
   exchanged_tasks?: number | null;
   responses?: { id: number; author: UserRef | null; message: string; created_at: string }[];
@@ -481,7 +497,18 @@ export interface TaskHistoryEntry {
   label: string;
   by: string | null;
   at: string;
+  /** The reason, or why something happened automatically. */
+  note?: string;
   changes: { field: string; from: unknown; to: unknown }[];
+}
+
+/** GET /api/tasks/summary/: one row per department or employee. */
+export interface TaskSummary {
+  group: "department" | "employee";
+  results: ({ id: number | null; name: string | null; employee_code: string | null } & Record<
+    "total" | "PENDING" | "IN_PROGRESS" | "PAUSED" | "COMPLETED" | "CANCELLED" | "OVERDUE",
+    number
+  >)[];
 }
 
 export interface LoginDevice {
@@ -810,6 +837,9 @@ export interface AuditLog {
   id: number;
   actor: number | null;
   actor_email: string;
+  actor_name?: string | null;
+  /** For task entries: which task and whose. */
+  subject?: { title: string; employee: string | null; employee_code: string | null; task_id: number | null } | null;
   action: string;
   entity_type: string;
   entity_id: string;

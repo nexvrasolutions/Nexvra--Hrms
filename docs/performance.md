@@ -15,6 +15,7 @@ Only existing records are read: attendance, breaks, meetings, overtime, approved
 | Overtime | Closed sessions, minus any part already inside that day's check-in to check-out |
 | Task time | Start, pause, resume and completion events, limited to working time (attendance and overtime, without breaks and meetings). Parallel tasks are counted once in the daily and monthly total. |
 | Older tasks | Tasks started before this feature have no events: "Unavailable". Partly recorded tasks are "incomplete" and not used in averages. |
+| Reassigned tasks | Count for the new employee from the moment of the reassignment. Work time recorded before stays in the earlier employee's task time and never moves. |
 | Month edges | Company time zone. A past month shows each task as it stood at the end of that month. |
 
 **The company must set working days, office start/end time and the late limit in Settings.** Until then absences, late arrivals, early departures, streaks and the score are "n/a".

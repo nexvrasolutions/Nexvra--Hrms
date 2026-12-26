@@ -89,7 +89,7 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
   for (const [k, v] of Object.entries(opts.params ?? {})) {
     if (v !== undefined && v !== null && v !== "") query.set(k, String(v));
   }
-  const url = query.size ? `${path}?${query}` : path;
+  const url = query.size ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path;
 
   const headers: Record<string, string> = { Accept: "application/json" };
   let body: BodyInit | undefined;

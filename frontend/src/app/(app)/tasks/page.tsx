@@ -1,141 +1,22 @@
 "use client";
 
-import { ListTodo, Plus } from "@/components/ui/icons";
+import { Plus } from "@/components/ui/icons";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AssignTaskModal } from "@/components/tasks/AssignTaskModal";
 import { RequestTaskModal } from "@/components/tasks/RequestTaskModal";
 import { TaskRequestsPanel } from "@/components/tasks/TaskRequestsPanel";
-import { PRIORITIES, PriorityBadge, TaskStatusBadge, handleOf } from "@/components/tasks/TaskBadges";
 import { TaskDetailModal } from "@/components/tasks/TaskDetailModal";
+import { TaskTable } from "@/components/tasks/TaskTable";
 import { Button } from "@/components/ui/Button";
-import { Badge, Card, CardHeader, PageHeader } from "@/components/ui/Display";
-import { FilterSelect, SearchInput } from "@/components/ui/Field";
+import { PageHeader } from "@/components/ui/Display";
 import { Tabs } from "@/components/ui/Overlay";
-import { EmptyState, ErrorState, Loading, NoAccess, SkeletonRows } from "@/components/ui/States";
-import { PAGE_SIZE, Pagination, TBody, THead, Table, Td, Th } from "@/components/ui/Table";
+import { Loading, NoAccess } from "@/components/ui/States";
 import { useAuth } from "@/lib/auth";
-import { fmtDateTime, humanize } from "@/lib/format";
-import { useResource } from "@/lib/hooks";
-import type { Paginated, Task } from "@/lib/types";
 
 type Tab = "mine" | "team" | "assigned" | "all" | "requests";
 const TITLES = { mine: "Tasks assigned to me", team: "My team's tasks", assigned: "Tasks I assigned", all: "All tasks", requests: "" };
-const STATUS_FILTERS = ["OPEN", "PENDING", "IN_PROGRESS", "OVERDUE", "COMPLETED", "CANCELLED"];
-// Finished tasks from colleagues that count for performance only after this person's review.
-const TO_VALIDATE = "TO_VALIDATE";
-
-function TaskTable({ tab, onOpen, version }: { tab: Tab; onOpen: (id: number) => void; version: number }) {
-  const { can } = useAuth();
-  const canReview = can("tasks.manage") || can("tasks.approve_team");
-  const [status, setStatus] = useState(tab === "mine" ? "OPEN" : "");
-  const [priority, setPriority] = useState("");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const { data, error, loading, reload } = useResource<Paginated<Task>>("/api/tasks/", {
-    mine: tab === "mine" || undefined,
-    team: tab === "team" || undefined,
-    assigned_by_me: tab === "assigned" || undefined,
-    status,
-    priority,
-    search,
-    page,
-    page_size: PAGE_SIZE,
-    v: version,
-  });
-  const showAssignee = tab !== "mine";
-
-  return (
-    <Card>
-      <CardHeader
-        title={TITLES[tab]}
-        actions={
-          <>
-            {showAssignee && <SearchInput label="Search tasks or people" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />}
-            <FilterSelect label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-              <option value="">All statuses</option>
-              {STATUS_FILTERS.map((s) => (
-                <option key={s} value={s}>
-                  {s === "OPEN" ? "Open (pending or in progress)" : humanize(s)}
-                </option>
-              ))}
-              {canReview && (tab === "team" || tab === "all") && <option value={TO_VALIDATE}>Waiting for my quality review</option>}
-            </FilterSelect>
-            <FilterSelect label="Priority" value={priority} onChange={(e) => { setPriority(e.target.value); setPage(1); }}>
-              <option value="">All priorities</option>
-              {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {humanize(p)}
-                </option>
-              ))}
-            </FilterSelect>
-          </>
-        }
-      />
-      {error ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : loading && !data ? (
-        <SkeletonRows />
-      ) : !data?.results.length ? (
-        <EmptyState icon={<ListTodo className="h-5 w-5" />} title="No tasks" description={tab === "mine" ? "Tasks assigned to you appear here." : "No tasks match these filters."} />
-      ) : (
-        <>
-          <Table>
-            <THead>
-              <Th>Task</Th>
-              {showAssignee && <Th>Assigned to</Th>}
-              <Th>Category</Th>
-              <Th>Priority</Th>
-              <Th>Deadline</Th>
-              <Th>Status</Th>
-              <Th>Response</Th>
-              <Th>Updated</Th>
-            </THead>
-            <TBody>
-              {data.results.map((t) => (
-                <tr key={t.id} className="cursor-pointer hover:bg-surface-container" onClick={() => onOpen(t.id)}>
-                  <Td className="max-w-xs whitespace-normal">
-                    <button className="text-left font-medium text-primary hover:underline" onClick={(e) => { e.stopPropagation(); onOpen(t.id); }}>
-                      {t.title}
-                    </button>
-                    <p className="text-xs text-on-surface-variant">by {t.assigned_by ? handleOf(t.assigned_by) : "—"}{t.assigned_by?.department && ` · ${t.assigned_by.department}`}</p>
-                    {t.is_blocking && <Badge tone="amber">Response needed before checkout</Badge>}
-                  </Td>
-                  {showAssignee && (
-                    <Td>
-                      {t.assigned_to ? (
-                        <>
-                          <span className="font-medium text-primary">{t.assigned_to.full_name}</span>
-                          <span className="ml-2 font-code-mono text-code-mono text-outline">{t.assigned_to.employee_code}</span>
-                          <p className="text-xs text-on-surface-variant">{t.assigned_to.department ?? "No department"}</p>
-                        </>
-                      ) : (
-                        <span className="text-on-surface-variant">Unassigned</span>
-                      )}
-                    </Td>
-                  )}
-                  <Td>{t.category?.name ?? <span className="text-outline">—</span>}</Td>
-                  <Td>
-                    <PriorityBadge priority={t.priority} />
-                  </Td>
-                  <Td>{t.due_date ? fmtDateTime(t.due_date) : "—"}</Td>
-                  <Td>
-                    <TaskStatusBadge task={t} />
-                  </Td>
-                  <Td className="max-w-[16rem] truncate" title={t.response || undefined}>
-                    {t.response ? t.response : <span className="text-outline">—</span>}
-                  </Td>
-                  <Td>{fmtDateTime(t.updated_at)}</Td>
-                </tr>
-              ))}
-            </TBody>
-          </Table>
-          <Pagination page={page} pageSize={PAGE_SIZE} count={data.count} onPage={setPage} />
-        </>
-      )}
-    </Card>
-  );
-}
+const SCOPES = { mine: { mine: true }, team: { team: true }, assigned: { assigned_by_me: true }, all: {} } as const;
 
 function TasksContent() {
   const { me, can } = useAuth();
@@ -208,7 +89,15 @@ function TasksContent() {
           onChanged={() => setVersion((v) => v + 1)}
         />
       ) : (
-        <TaskTable key={tab} tab={tab} onOpen={setTaskParam} version={version} />
+        <TaskTable
+          key={tab}
+          title={TITLES[tab]}
+          scope={SCOPES[tab]}
+          monitor={tab === "team" || tab === "all"}
+          initial={{ status: tab === "mine" ? "OPEN" : "", department: tab === "team" || tab === "all" ? (params.get("department") ?? "") : "" }}
+          onOpen={setTaskParam}
+          version={version}
+        />
       )}
       <AssignTaskModal
         open={assigning}

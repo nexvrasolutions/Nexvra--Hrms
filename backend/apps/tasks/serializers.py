@@ -8,6 +8,7 @@ from . import peer_requests, rules, services, timing
 from .models import Task, TaskAssignmentRequest, TaskCategory, TaskResponse
 
 MAX_TASKS_PER_BATCH = 25
+ASSIGNEE_FIELDS = {"assigned_to", "employee_id", "employee_code", "username"}
 
 
 def _today(context):
@@ -73,6 +74,9 @@ class TaskSerializer(serializers.ModelSerializer):
     is_blocking = serializers.SerializerMethodField()
     is_assignee = serializers.SerializerMethodField()
     can_manage = serializers.SerializerMethodField()
+    is_paused = serializers.BooleanField(read_only=True)
+    assigned_at = serializers.DateTimeField(read_only=True)
+    previous_assignees = serializers.SerializerMethodField()
 
     class Meta:
         model = Task
@@ -86,9 +90,12 @@ class TaskSerializer(serializers.ModelSerializer):
             "status",
             "display_status",
             "is_overdue",
+            "is_paused",
             "requires_response",
             "assigned_to",
             "assigned_by",
+            "assigned_at",
+            "previous_assignees",
             "acknowledged_at",
             "response",
             "responded_at",
@@ -126,6 +133,9 @@ class TaskSerializer(serializers.ModelSerializer):
         employee = getattr(task.assigned_by, "employee", None)
         department = employee.department if employee else None
         return {**user_ref(task.assigned_by), "department": department.name if department else None}
+
+    def get_previous_assignees(self, task):
+        return [employee_ref(r.from_employee) for r in task.reassignments.all()]
 
     def to_representation(self, task):
         """Someone who only assigned the task sees its progress and answers, not the assignee's
@@ -169,15 +179,40 @@ class TaskDetailSerializer(TaskSerializer):
     reviewed_by = serializers.SerializerMethodField()
     can_review = serializers.SerializerMethodField()
     exchanged_tasks = serializers.SerializerMethodField()
+    can_reassign = serializers.SerializerMethodField()
+    reassignments = serializers.SerializerMethodField()
+    work_periods = serializers.SerializerMethodField()
 
     class Meta(TaskSerializer.Meta):
-        fields = [*TaskSerializer.Meta.fields, "responses", "work_time", "reviewed_by", "can_review", "exchanged_tasks"]
+        fields = [*TaskSerializer.Meta.fields, "responses", "work_time", "reviewed_by", "can_review", "exchanged_tasks",
+                  "can_reassign", "reassignments", "work_periods"]
         read_only_fields = fields
 
     def get_work_time(self, task):
         """Recorded working time (never estimated; see apps/tasks/timing.py)."""
         measured = timing.measure([task])[task.pk]
         return {k: measured[k] for k in ("status", "seconds", "started_at", "running")}
+
+    def get_can_reassign(self, task):
+        user = self._user()
+        return bool(user and task.is_open and services.can_reassign(user, task))
+
+    def get_reassignments(self, task):
+        return [
+            {
+                "id": r.pk,
+                "from": employee_ref(r.from_employee),
+                "to": employee_ref(r.to_employee),
+                "by": user_ref(r.reassigned_by),
+                "reason": r.reason,
+                "at": r.created_at,
+            }
+            for r in task.reassignments.all()
+        ]
+
+    def get_work_periods(self, task):
+        user = self._user()
+        return timing.work_periods(user, task) if user else []
 
     def get_reviewed_by(self, task):
         return user_ref(task.reviewed_by)
@@ -252,6 +287,17 @@ class TaskUpdateSerializer(serializers.Serializer):
     )
     complexity = serializers.ChoiceField(choices=Task.Complexity.choices, required=False, allow_blank=True)
 
+    def to_internal_value(self, data):
+        """An edit cannot do anything else: saying "saved" for a field it ignores would be untrue."""
+        errors = {
+            field: ["Use Reassign to give the task to another employee." if field in ASSIGNEE_FIELDS
+                    else "This cannot be changed here."]
+            for field in data if field not in self.fields
+        }
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().to_internal_value(data)
+
     def validate_title(self, value):
         value = value.strip()
         if not value:
@@ -268,6 +314,14 @@ class TaskUpdateSerializer(serializers.Serializer):
         if start_date is not None and due_date is not None and due_date < start_date:
             raise serializers.ValidationError({"due_date": ["The deadline must be after the start date."]})
         return attrs
+
+
+class TaskReassignSerializer(AssigneeSerializer):
+    """`current_employee_id`: who had the task on the caller's screen; refused when that is outdated."""
+
+    reason = serializers.CharField(max_length=500, trim_whitespace=True)
+    due_date = serializers.DateTimeField(required=False, allow_null=True)
+    current_employee_id = serializers.IntegerField(required=False, min_value=1)
 
 
 class TaskMessageSerializer(serializers.Serializer):

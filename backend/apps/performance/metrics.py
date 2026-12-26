@@ -206,12 +206,15 @@ def attendance_metrics(days, cs):
 def tasks_in_period(employee_ids, start, end, cs, category=None):
     """Tasks that existed for the employees during the period and were not already closed."""
     since, until = instants(start, end, cs)
-    qs = Task.objects.filter(assigned_to_id__in=employee_ids, created_at__lt=until).filter(
+    qs = Task.objects.filter(assigned_to_id__in=employee_ids).filter(
+        # A reassigned task belongs to its new assignee from that moment on, never earlier.
+        Q(reassigned_at__isnull=True, created_at__lt=until) | Q(reassigned_at__lt=until)
+    ).filter(
         Q(completed_at__isnull=True) | Q(completed_at__gte=since)
     ).filter(Q(cancelled_at__isnull=True) | Q(cancelled_at__gte=since))
     if category is not None:
         qs = qs.filter(category_id=category)
-    return qs.select_related("category")
+    return qs.select_related("category", "assigned_by")
 
 
 def task_state(task, since, until, now):
@@ -221,7 +224,7 @@ def task_state(task, since, until, now):
     cancelled = task.cancelled_at is not None and task.cancelled_at < until
     pending = not completed and not cancelled
     return {
-        "assigned": since <= task.created_at < until,
+        "assigned": since <= task.assigned_at < until,
         "completed": completed and task.completed_at >= since,
         "cancelled": cancelled,
         "pending": pending,
@@ -263,7 +266,7 @@ def task_metrics(tasks, measured, since, until, now):
         "tasks_timed": len(timed),
         "avg_task_seconds": round(sum(timed) / len(timed)) if timed else None,
         "avg_turnaround_seconds": (
-            round(sum((t.completed_at - t.created_at).total_seconds() for t in done) / len(done)) if done else None
+            round(sum((t.completed_at - t.assigned_at).total_seconds() for t in done) / len(done)) if done else None
         ),
         "completion_rate": _rate(weight(credited), weight(credited) + weight(missed)),
         "on_time_rate": _rate(
@@ -297,11 +300,13 @@ def collect(employees, start, end, cs, category=None):
     for t in tasks_in_period(ids, start, end, cs, category).order_by("created_at", "id"):
         tasks[t.assigned_to_id].append(t)
     measured = timing.measure([t for items in tasks.values() for t in items], now)
+    given_away = timing.earlier_assignee_spans(ids, since, until, now, category)
     out = {}
     for emp in employees:
         mine = tasks[emp.pk]
         # Work on several tasks at the same moment is counted once.
         spans = [s for t in mine for s in measured[t.pk]["intervals"]]
+        spans += given_away.get(emp.pk, [])  # their work on tasks that somebody else has now
         figures = {
             **attendance_metrics(days[emp.pk], cs),
             **task_metrics(mine, measured, since, until, now),

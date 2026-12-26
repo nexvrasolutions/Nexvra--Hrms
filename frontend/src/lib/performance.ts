@@ -188,6 +188,7 @@ export interface SheetTask {
   priority: string;
   status: string;
   assigned_at: string;
+  assigned_by?: string | null;
   due_date: string | null;
   started_at: string | null;
   completed_at: string | null;

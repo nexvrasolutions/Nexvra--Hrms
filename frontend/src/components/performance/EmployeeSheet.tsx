@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { TaskDetailModal } from "@/components/tasks/TaskDetailModal";
+import { TaskTable } from "@/components/tasks/TaskTable";
 import { Avatar, Badge, Card, CardHeader, PageHeader, StatCard, StatusBadge, photoUrl } from "@/components/ui/Display";
 import { TextField } from "@/components/ui/Field";
 import { Modal, Tabs } from "@/components/ui/Overlay";
@@ -93,6 +95,8 @@ export function EmployeeSheet({ employeeId, initial }: { employeeId: number; ini
   const [period, setPeriod] = useState<Period>(initial ?? thisMonth);
   const [tab, setTab] = useState<Tab>("attendance");
   const [day, setDay] = useState<string | null>(null);
+  const [task, setTask] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
   const base = `/api/performance/employees/${employeeId}/`;
   const { data, error, loading, reload } = useResource<Sheet>(base, { ...period });
 
@@ -177,21 +181,23 @@ export function EmployeeSheet({ employeeId, initial }: { employeeId: number; ini
         )}
 
         {tab === "tasks" && (
+          <>
           <Card>
             <CardHeader title={`Tasks, ${title}`} description="Recorded time comes only from start, pause, resume and completion events during working time." />
             {data.tasks.length ? (
               <Table>
                 <THead>
-                  <Th>Task</Th><Th>Category</Th><Th>Status</Th><Th>Assigned</Th><Th>Due</Th><Th>Started</Th><Th>Completed</Th>
+                  <Th>Task</Th><Th>Category</Th><Th>Status</Th><Th>Assigned</Th><Th>Assigned by</Th><Th>Due</Th><Th>Started</Th><Th>Completed</Th>
                   <Th className="text-right">Recorded time</Th><Th>Quality</Th>
                 </THead>
                 <TBody>
                   {data.tasks.map((t) => (
                     <tr key={t.id}>
-                      <Td className="max-w-xs !whitespace-normal font-medium text-primary">{t.title}{t.complexity && <span className="block text-body-sm font-normal text-on-surface-variant">{humanize(t.complexity)} complexity</span>}</Td>
+                      <Td className="max-w-xs !whitespace-normal font-medium text-primary"><button className="text-left hover:underline" onClick={() => setTask(t.id)}>{t.title}</button>{t.complexity && <span className="block text-body-sm font-normal text-on-surface-variant">{humanize(t.complexity)} complexity</span>}</Td>
                       <Td>{t.category ?? "—"}</Td>
                       <Td><StatusBadge status={t.status} />{t.completed_late && <span className="ml-1"><Badge tone="amber">After deadline</Badge></span>}</Td>
                       <Td>{fmtDateTime(t.assigned_at)}</Td>
+                      <Td>{t.assigned_by ?? "—"}</Td>
                       <Td>{fmtDateTime(t.due_date)}</Td>
                       <Td>{t.started_at ? fmtDateTime(t.started_at) : t.status === "PENDING" ? "—" : "Unavailable"}</Td>
                       <Td>{fmtDateTime(t.completed_at)}</Td>
@@ -205,6 +211,8 @@ export function EmployeeSheet({ employeeId, initial }: { employeeId: number; ini
               <EmptyState title={`No tasks in ${title}`} />
             )}
           </Card>
+          <TaskTable title="Full task history" description="Every task this person has or had, also before a reassignment. Choose any dates. Only tasks you have access to are listed." scope={{ employee: employeeId }} onOpen={setTask} version={version} />
+          </>
         )}
 
         {tab === "overtime" && (
@@ -269,6 +277,7 @@ export function EmployeeSheet({ employeeId, initial }: { employeeId: number; ini
           </Card>
         )}
       </div>
+      <TaskDetailModal taskId={task} onClose={() => setTask(null)} onChanged={() => { setVersion((v) => v + 1); reload(); }} />
       <DayModal base={base} date={day} onClose={() => setDay(null)} />
     </>
   );

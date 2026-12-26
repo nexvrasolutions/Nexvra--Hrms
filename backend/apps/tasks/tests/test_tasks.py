@@ -131,10 +131,13 @@ def test_employee_cannot_modify_ownership_or_manage(org, client_for):
 def test_hr_edits_reminds_and_cancels(org, client_for):
     hr = client_for(org["hr"])
     task_id = create(hr, employee_code=org["alice"].employee_code).data["id"]
+    # The assignee cannot be changed by an edit, and the answer says so.
     res = hr.patch(f"/api/tasks/{task_id}/", {"priority": "URGENT", "assigned_to": org["bob"].id}, format="json")
+    assert res.status_code == 400
+    res = hr.patch(f"/api/tasks/{task_id}/", {"priority": "URGENT"}, format="json")
     assert res.status_code == 200
     assert res.data["priority"] == "URGENT"
-    assert res.data["assigned_to"]["id"] == org["alice"].id  # the assignee cannot be changed by an edit
+    assert res.data["assigned_to"]["id"] == org["alice"].id
     assert hr.post(f"/api/tasks/{task_id}/remind/").status_code == 200
     assert Notification.objects.filter(recipient=org["alice"].user, type="TASK_REMINDER").exists()
     res = hr.post(f"/api/tasks/{task_id}/cancel/", {"reason": "No longer needed"}, format="json")

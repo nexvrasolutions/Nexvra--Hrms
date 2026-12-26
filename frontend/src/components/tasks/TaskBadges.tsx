@@ -5,13 +5,20 @@ import type { Task, TaskComplexity, TaskPriority } from "@/lib/types";
 const STATUS_TONE = {
   PENDING: "amber",
   IN_PROGRESS: "blue",
+  PAUSED: "neutral",
   COMPLETED: "green",
   CANCELLED: "neutral",
   OVERDUE: "red",
 } as const;
 
-export function TaskStatusBadge({ task }: { task: Pick<Task, "display_status"> }) {
-  return <Badge tone={STATUS_TONE[task.display_status]}>{humanize(task.display_status)}</Badge>;
+export function TaskStatusBadge({ task }: { task: Pick<Task, "display_status" | "is_paused"> }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      <Badge tone={STATUS_TONE[task.display_status]}>{humanize(task.display_status)}</Badge>
+      {/* A late task can be paused as well; the deadline does not hide that. */}
+      {task.is_paused && task.display_status !== "PAUSED" && <Badge>Paused</Badge>}
+    </span>
+  );
 }
 
 const PRIORITY_TONE: Record<TaskPriority, "neutral" | "blue" | "amber" | "red"> = {

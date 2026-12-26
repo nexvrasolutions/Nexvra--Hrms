@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { OvertimeTable } from "@/components/attendance/OvertimeTable";
 import { PriorityBadge, TaskStatusBadge } from "@/components/tasks/TaskBadges";
@@ -148,7 +149,7 @@ export function ActivityMonitor() {
         render={(t) => (
           <tr key={t.id}>
             <Td><Person e={t.assigned_to} /></Td>
-            <Td className="max-w-xs whitespace-normal font-medium text-primary">{t.title}</Td>
+            <Td className="max-w-xs whitespace-normal "><Link href={`/tasks?task=${t.id}`} className="font-medium text-primary hover:underline">{t.title}</Link></Td>
             <Td>{t.assigned_by?.full_name ?? "—"}</Td>
             <Td><PriorityBadge priority={t.priority} /></Td>
             <Td><TaskStatusBadge task={t} /></Td>

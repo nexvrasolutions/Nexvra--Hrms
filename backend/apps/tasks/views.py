@@ -1,7 +1,9 @@
 import django_filters
-from django.db.models import Q
+from django.db.models import Exists, F, IntegerField, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
@@ -12,8 +14,8 @@ from apps.employees.serializers import employee_ref
 from apps.organization.models import CompanySettings
 
 from . import history as task_history
-from . import peer_requests, rules, services
-from .models import Task, TaskAssignmentRequest, TaskCategory
+from . import peer_requests, rules, services, timing
+from .models import Task, TaskAssignmentRequest, TaskCategory, TaskReassignment
 from .serializers import (
     TaskBulkCreateSerializer,
     TaskCancelSerializer,
@@ -22,6 +24,7 @@ from .serializers import (
     TaskCreateSerializer,
     TaskDetailSerializer,
     TaskMessageSerializer,
+    TaskReassignSerializer,
     TaskRequestCreateSerializer,
     TaskRequestDecisionSerializer,
     TaskRequestSerializer,
@@ -33,8 +36,21 @@ from .serializers import (
 
 class TaskFilter(django_filters.FilterSet):
     status = django_filters.CharFilter(method="filter_status")
-    due_from = django_filters.DateFilter(field_name="due_date", lookup_expr="gte")
-    due_to = django_filters.DateFilter(field_name="due_date", lookup_expr="lte")
+    due_from = django_filters.DateFilter(field_name="due_date", lookup_expr="date__gte")
+    due_to = django_filters.DateFilter(field_name="due_date", lookup_expr="date__lte")
+    completed_from = django_filters.DateFilter(field_name="completed_at", lookup_expr="date__gte")
+    completed_to = django_filters.DateFilter(field_name="completed_at", lookup_expr="date__lte")
+    employee = django_filters.NumberFilter(
+        method="filter_employee", help_text="Who has the task, or had it before a reassignment."
+    )
+    department = django_filters.CharFilter(
+        method="filter_department", help_text="Department id, or 'none'. Includes tasks reassigned away."
+    )
+    assigner = django_filters.CharFilter(method="filter_assigner", help_text="Name, @username or Employee ID.")
+    assigned_from = django_filters.DateFilter(
+        method="with_assigned", help_text="First assignment or reassignment; with `employee`: only those to them."
+    )
+    assigned_to_date = django_filters.DateFilter(method="with_assigned")
     created_from = django_filters.DateFilter(field_name="created_at", lookup_expr="date__gte")
     created_to = django_filters.DateFilter(field_name="created_at", lookup_expr="date__lte")
     mine = django_filters.BooleanFilter(method="filter_mine")
@@ -44,6 +60,50 @@ class TaskFilter(django_filters.FilterSet):
     class Meta:
         model = Task
         fields = ["priority", "assigned_to", "requires_response", "category", "complexity", "review_status"]
+
+    def with_assigned(self, queryset, name, value):
+        return queryset  # both ends belong to the same assignment: see filter_queryset
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        since, until = (self.form.cleaned_data.get(k) for k in ("assigned_from", "assigned_to_date"))
+        if not since and not until:
+            return queryset
+        within = Q()
+        if since:
+            within &= Q(created_at__date__gte=since)
+        if until:
+            within &= Q(created_at__date__lte=until)
+        moves = TaskReassignment.objects.filter(task=OuterRef("pk"))
+        first, later = within, moves.filter(within)
+        if employee := self.form.cleaned_data.get("employee"):
+            earliest = moves.order_by("created_at", "pk").values("from_employee")[:1]
+            holder = Coalesce(Subquery(earliest), F("assigned_to_id"), output_field=IntegerField())
+            queryset = queryset.annotate(first_assignee=holder)
+            first &= Q(first_assignee=employee)
+            later = later.filter(to_employee=employee)
+        return queryset.filter(first | Exists(later))
+
+    def filter_employee(self, queryset, name, value):
+        before = TaskReassignment.objects.filter(from_employee_id=value).values("task")
+        return queryset.filter(Q(assigned_to_id=value) | Q(pk__in=before))
+
+    def filter_department(self, queryset, name, value):
+        if value != "none" and not value.isdecimal():
+            raise ValidationError({"department": ["Enter a department id, or none."]})
+        department = None if value == "none" else int(value)
+        before = TaskReassignment.objects.filter(from_employee__department=department).values("task")
+        return queryset.filter(Q(assigned_to__department=department) | Q(pk__in=before))
+
+    def filter_assigner(self, queryset, name, value):
+        for term in value.replace("@", " ").split():
+            queryset = queryset.filter(
+                Q(assigned_by__first_name__icontains=term)
+                | Q(assigned_by__last_name__icontains=term)
+                | Q(assigned_by__username__icontains=term)
+                | Q(assigned_by__employee__employee_code__icontains=term)
+            )
+        return queryset
 
     def filter_status(self, queryset, name, value):
         now = CompanySettings.get_solo().now()
@@ -58,9 +118,14 @@ class TaskFilter(django_filters.FilterSet):
             return queryset.filter(status=Task.Status.COMPLETED, needs_validation=True, review_status="").exclude(
                 assigned_to__user=user
             ).exclude(assigned_by=user)
+        paused = Q(status=Task.Status.IN_PROGRESS, timer_used=True, timer_running=False)
+        if value == Task.PAUSED:
+            return timing.with_timer(queryset).filter(paused)
+        if value == Task.Status.IN_PROGRESS:
+            return timing.with_timer(queryset).filter(status=value).exclude(paused)
         if value in Task.Status.values:
             return queryset.filter(status=value)
-        return queryset.none()
+        raise ValidationError({"status": ["Unknown status."]})
 
     def filter_mine(self, queryset, name, value):
         user = self.request.user
@@ -71,6 +136,9 @@ class TaskFilter(django_filters.FilterSet):
 
     def filter_assigned_by_me(self, queryset, name, value):
         return queryset.filter(assigned_by=self.request.user) if value else queryset
+
+
+LIST_PARAMS = {"page", "page_size", "search", "ordering", "format", "v"}  # v: the app's reload counter
 
 
 class TaskViewSet(
@@ -97,6 +165,10 @@ class TaskViewSet(
         "resume": (),
         "review": ("tasks.manage", "tasks.approve_team"),
         "history": (),
+        "summary": ("tasks.view_all", "tasks.view_team"),
+        "people": ("tasks.view_all", "tasks.view_team"),
+        # Which task and to whom: services.reassign.
+        "reassign": ("tasks.manage", "tasks.approve_team"),
         "create": ("tasks.assign", "tasks.manage"),
         "bulk": ("tasks.assign", "tasks.manage"),
         "assignees": ("tasks.assign", "tasks.manage"),
@@ -109,14 +181,18 @@ class TaskViewSet(
     }
     filterset_class = TaskFilter
     search_fields = ["title", "assigned_to__employee_code", "assigned_to__user__username",
-                     "assigned_to__user__first_name", "assigned_to__user__last_name"]
+                     "assigned_to__user__first_name", "assigned_to__user__last_name",
+                     "assigned_by__employee__employee_code", "assigned_by__username",
+                     "assigned_by__first_name", "assigned_by__last_name"]
     ordering_fields = ["created_at", "due_date", "priority", "status"]
     lookup_value_regex = r"\d+"
 
     def get_queryset(self):
-        qs = Task.objects.select_related(
+        qs = timing.with_timer(Task.objects.select_related(
             "assigned_to__user", "assigned_to__manager", "assigned_to__department",
             "assigned_by__employee__department", "category", "reviewed_by", "source_request",
+        )).prefetch_related(
+            "reassignments__from_employee__user", "reassignments__to_employee__user", "reassignments__reassigned_by"
         )
         if self.action == "retrieve":
             qs = qs.prefetch_related("responses__author")
@@ -129,8 +205,9 @@ class TaskViewSet(
         return qs.filter(visible)
 
     def get_throttles(self):
-        scope = {"assignees": "search"}.get(self.action)
-        if self.action in ("create", "bulk", "remind") and not self.request.user.has_permission("tasks.manage"):
+        scope = {"assignees": "search", "people": "search"}.get(self.action)
+        assigning = self.action in ("create", "bulk", "remind", "reassign")
+        if assigning and not self.request.user.has_permission("tasks.manage"):
             scope = "task_assign"  # one colleague cannot flood another
         if scope:
             self.throttle_scope = scope
@@ -139,6 +216,15 @@ class TaskViewSet(
 
     def get_serializer_class(self):
         return TaskDetailSerializer if self.action == "retrieve" else TaskSerializer
+
+    def filter_queryset(self, queryset):
+        """A misspelt filter is an error: ignoring it would show every task as if it matched."""
+        if self.action in ("list", "summary"):
+            known = LIST_PARAMS | set(TaskFilter.base_filters) | ({"group"} if self.action == "summary" else set())
+            unknown = set(self.request.query_params) - known
+            if unknown:
+                raise ValidationError({name: ["Unknown filter."] for name in sorted(unknown)})
+        return super().filter_queryset(queryset)
 
     def _detail(self, task, **kwargs):
         task = self.get_queryset().prefetch_related("responses__author").get(pk=task.pk)
@@ -166,7 +252,9 @@ class TaskViewSet(
     def assignees(self, request):
         """Autocomplete for choosing who gets a task: name, Employee ID or department, company-wide.
         Identity fields only, at most 20 people."""
-        people = employee_search.search_assignees(request.user, request.query_params.get("q", ""))
+        # For a reassignment a manager chooses from their own team only (services.reassign checks it).
+        team = "reassign" in request.query_params and not request.user.has_permission("tasks.manage")
+        people = employee_search.search_assignees(request.user, request.query_params.get("q", ""), team_only=team)
         results = [
             {
                 **employee_search.search_result(person),
@@ -176,6 +264,52 @@ class TaskViewSet(
         ]
         return Response({"count": len(results), "limit": employee_search.MAX_RESULTS, "results": results})
 
+    @action(detail=False, methods=["get"])
+    def people(self, request):
+        """Autocomplete for whose task history to look at: also people who left. Managers find
+        themselves and their direct reports."""
+        people = employee_search.search_assignees(
+            request.user, request.query_params.get("q", ""), for_history=True,
+            team_only=get_scope(request.user, "tasks") != SCOPE_ALL,
+        )
+        results = [employee_search.search_result(person) for person in people]
+        return Response({"count": len(results), "limit": employee_search.MAX_RESULTS, "results": results})
+
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+        """Task counts per department or employee (who has the task now) for the same filters and
+        the same visibility as the list."""
+        group = request.query_params.get("group", "department")
+        if group not in ("department", "employee"):
+            raise ValidationError({"group": ["Use department or employee."]})
+        tasks = self.filter_queryset(self.get_queryset()).order_by().prefetch_related(None)
+        now = CompanySettings.get_solo().now()
+        rows = {}
+        for task in tasks:
+            who = task.assigned_to
+            key, label = (
+                (who.pk, who.user.full_name) if group == "employee"
+                else (who.department_id, who.department.name if who.department_id else None)
+            )
+            row = rows.setdefault(key, {
+                "id": key, "name": label, "employee_code": who.employee_code if group == "employee" else None,
+                "total": 0, "PENDING": 0, "IN_PROGRESS": 0, "PAUSED": 0, "COMPLETED": 0, "CANCELLED": 0, "OVERDUE": 0,
+            })
+            row["total"] += 1
+            row[Task.PAUSED if task.is_paused else task.status] += 1
+            row[Task.OVERDUE] += task.is_overdue(now)
+        ordered = sorted(rows.values(), key=lambda row: (row["name"] is None, row["name"] or ""))
+        return Response({"group": group, "results": ordered})
+
+    @action(detail=True, methods=["post"])
+    def reassign(self, request, pk=None):
+        """Give the task to another employee: `reason` is required (rules: services.reassign)."""
+        task = self.get_object()
+        ser = TaskReassignSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        task = services.reassign(request, task, ser.validated_data)
+        return self._detail(task)
+
     @action(detail=True, methods=["get"])
     def history(self, request, pk=None):
         """What happened to this task, by whom and when (from the audit log)."""
@@ -183,6 +317,7 @@ class TaskViewSet(
 
     def update(self, request, *args, **kwargs):
         task = self.get_object()
+        services.assert_can_manage(request.user, task)  # not allowed comes before "wrong field"
         ser = TaskUpdateSerializer(data=request.data, partial=kwargs.pop("partial", False))
         ser.is_valid(raise_exception=True)
         task = services.update(request, task, ser.validated_data)

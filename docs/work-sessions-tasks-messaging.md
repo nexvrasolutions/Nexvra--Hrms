@@ -203,8 +203,8 @@ Only HR and the employee's own manager can make a task block the check-out (`req
 | Field | Notes |
 |---|---|
 | title, description, priority (LOW/MEDIUM/HIGH/URGENT), due date | Editable by HR, or by the person who assigned it, while the task is open |
-| assigned_by, assigned_to | Set by the server; can't be changed by any edit |
-| status | `PENDING → IN_PROGRESS → COMPLETED`, or `CANCELLED` (by HR). **OVERDUE** is derived: an open task whose due date has passed (`display_status`). It is always correct, so no background job is needed. |
+| assigned_by, assigned_to | Set by the server; can't be changed by an edit. **Reassign** changes the employee, see below |
+| status | `PENDING → IN_PROGRESS → COMPLETED`, or `CANCELLED` (by HR). **OVERDUE** is derived: an open task whose due date has passed (`display_status`). It is always correct, so no background job is needed. **PAUSED** is derived too: started, and the timer is not running. Tasks without recorded work time never show it. |
 | requires_response | When true (the default for HR and the employee's manager), the employee must respond before they can check out |
 | acknowledged_at, response, responded_at, completed_at, cancelled_at | Timestamps of each step. The full response history is kept in `TaskResponse`. |
 
@@ -215,6 +215,18 @@ The employee can:
 - mark it completed. A response is required first when `requires_response` is set.
 
 The employee can't edit, reassign or cancel a task. HR can't respond on the employee's behalf.
+
+### Reassigning a task
+
+Super Admin and HR can give any open task to another employee; a manager only a task of their own team, to somebody in their own team. The server checks this again for every request. A reason is required, and a new deadline when the old one has passed.
+
+- The new employee starts at **Pending**. Work time, answers and history recorded before stay with the earlier employee and are never moved.
+- Both employees get a notification with the reason. The earlier employee can no longer open the task.
+- The task stays in the task history of both employees. If somebody else changed the task in the meantime, the request is refused and nothing changes.
+
+### Following tasks
+
+**All tasks** and **Team tasks** have filters for text, assigner, employee, department, status, priority and dates (assigned, deadline, completed), and totals per department or employee. A task shows every work period, why it stopped (also check-out and the end of the day), and all reassignments. An employee's performance page has the full task history for any dates.
 
 Notifications:
 
