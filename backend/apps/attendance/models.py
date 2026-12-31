@@ -236,6 +236,7 @@ class OvertimeSession(TimeStampedModel):
     class EndReason(models.TextChoices):
         MANUAL = "MANUAL", "Ended by the employee"
         OVERTIME_INACTIVITY_TIMEOUT = "OVERTIME_INACTIVITY_TIMEOUT", "No activity"
+        DAY_END_CUTOFF = "DAY_END_CUTOFF", "Closed automatically at 11:59 PM"
         EXPIRED = "EXPIRED", "Approval expired unused"
 
     employee = models.ForeignKey("employees.Employee", on_delete=models.CASCADE, related_name="overtime_sessions")

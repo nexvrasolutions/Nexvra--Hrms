@@ -42,12 +42,40 @@ async function toError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, e?.code ?? "error", e?.message || res.statusText || "Request failed", e?.fields ?? {});
 }
 
+/**
+ * Told about every 401. A single 401 is only a hint: the listener (lib/auth.tsx) asks the
+ * server whether the session really ended before anybody is sent to the sign-in page.
+ */
+let unauthenticatedListener: (() => void) | null = null;
+
+export function onUnauthenticated(listener: () => void): () => void {
+  unauthenticatedListener = listener;
+  return () => {
+    if (unauthenticatedListener === listener) unauthenticatedListener = null;
+  };
+}
+
+/**
+ * Asked when the server wants the password again before a sensitive change
+ * (components/layout/ReauthDialog.tsx). Resolves true once it was confirmed.
+ */
+let passwordPrompt: (() => Promise<boolean>) | null = null;
+
+export function onPasswordRequired(prompt: () => Promise<boolean>): () => void {
+  passwordPrompt = prompt;
+  return () => {
+    if (passwordPrompt === prompt) passwordPrompt = null;
+  };
+}
+
 export interface RequestOptions {
   method?: string;
   body?: unknown;
   params?: Record<string, string | number | boolean | undefined | null>;
   fetchImpl?: typeof fetch;
   cookies?: string;
+  /** Internal: this is the repeat after the password was confirmed. */
+  confirmed?: boolean;
 }
 
 /**
@@ -61,7 +89,7 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
   for (const [k, v] of Object.entries(opts.params ?? {})) {
     if (v !== undefined && v !== null && v !== "") query.set(k, String(v));
   }
-  const url = query.size ? `${path}?${query}` : path;
+  const url = query.size ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path;
 
   const headers: Record<string, string> = { Accept: "application/json" };
   let body: BodyInit | undefined;
@@ -77,7 +105,15 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
   }
 
   const res = await (opts.fetchImpl ?? fetch)(url, { method, headers, body, credentials: "same-origin" });
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) {
+    if (res.status === 401) unauthenticatedListener?.();
+    const error = await toError(res);
+    // Nothing was changed by the refused request, so it is safe to send it again.
+    if (error.code === "reauthentication_required" && !opts.confirmed && (await passwordPrompt?.())) {
+      return api<T>(path, { ...opts, confirmed: true });
+    }
+    throw error;
+  }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

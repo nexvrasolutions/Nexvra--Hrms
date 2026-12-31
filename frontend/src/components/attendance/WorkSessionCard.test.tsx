@@ -101,6 +101,48 @@ describe("WorkSessionCard", () => {
     expect((card().getByRole("button", { name: "Break" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("with the inactivity rule off: no countdown note, and an old automatic check-out still reads correctly", async () => {
+    mockFetch((url) => (url === "/api/attendance/today/" ? { body: session("working", { inactivity_timeout_minutes: null }) } : undefined));
+    renderCard();
+    expect(await (await cardAsync()).findByRole("button", { name: "Check out" })).toBeTruthy();
+    expect(screen.queryByTestId("activity-note")).toBeNull();
+    cleanup();
+
+    const closed = record({ check_out: iso(30 * MIN), checkout_reason: "INACTIVITY_TIMEOUT" });
+    mockFetch((url) =>
+      url === "/api/attendance/today/" ? { body: session("checked_out", { record: closed, inactivity_timeout_minutes: null }) } : undefined,
+    );
+    renderCard();
+    const notice = (await screen.findByTestId("auto-checkout")).textContent;
+    expect(notice).toContain("after a period without activity");
+    expect(notice).not.toMatch(/30|null/);
+  });
+
+  it.each([
+    [null, "If it is still running at 11:59 PM, it is closed automatically."],
+    [45, "45 minutes without activity stops it automatically"],
+  ])("the overtime form states the configured inactivity rule (%s)", async (minutes, text) => {
+    mockFetch((url) => {
+      if (url === "/api/attendance/today/") return { body: session("checked_out", { inactivity_timeout_minutes: minutes }) };
+      if (url.startsWith("/api/tasks/")) return { body: { count: 0, next: null, previous: null, results: [] } };
+    });
+    renderCard();
+    fireEvent.click(await (await cardAsync()).findByRole("button", { name: "Overtime" }));
+    expect((await screen.findByRole("dialog", { name: "Request overtime" })).textContent).toContain(text);
+  });
+
+  it.each([
+    ["DAY_END_CUTOFF", "Overtime was closed automatically at", "tell HR"],
+    ["OVERTIME_INACTIVITY_TIMEOUT", "after a period without activity", "send a new overtime request"],
+  ] as const)("says why overtime was stopped automatically (%s)", async (end_reason, why, next) => {
+    const stopped = overtimeSession({ status: "AUTO_STOPPED", end_reason, ended_at: iso(5 * MIN), duration_seconds: 3600 });
+    mockFetch((url) => (url === "/api/attendance/today/" ? { body: session("checked_out", { overtime: [stopped] }) } : undefined));
+    renderCard();
+    const notice = (await screen.findByText(/Overtime (was closed|stopped) automatically/)).textContent;
+    expect(notice).toContain(why);
+    expect(notice).toContain(next);
+  });
+
   it("opens the overtime declaration after checkout and only submits a complete one", async () => {
     let requested = false;
     const { calls } = mockFetch((url, init) => {

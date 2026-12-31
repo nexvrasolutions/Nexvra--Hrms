@@ -26,6 +26,8 @@ What the suite covers:
 | Area | File | Highlights |
 |---|---|---|
 | Authentication | `accounts/tests/test_auth.py` | Login/logout, case-insensitive email, generic errors, inactive users, session invalidation, CSRF on login and unsafe requests, throttling, change/reset password (single-use token, no enumeration), error envelope |
+| Session persistence | `accounts/tests/test_session_persistence.py`, `lib/auth.test.tsx`, `ui/session.spec.ts` | every role signed in past 30 minutes, renewal and cookie flags, refresh, sign-out (old cookie refused, no revival by an in-flight request), expired / invalid cookies, the 30-minute attendance check-out leaves the login alone, server failures never sign anyone out |
+| Inactivity rule off | `attendance/tests/test_inactivity_disabled.py` | no role is checked out for inactivity, breaks / geofence / overtime / Resume Work / HR corrections unchanged, forgotten check-outs, 0 refused, migration touches only the setting |
 | RBAC & escalation | `accounts/tests/test_rbac.py` | Role matrix, admin endpoints blocked for HR/manager/employee, role-permission editing, Super Admin immutability, HR can't create or promote to HR/Super Admin, can't edit Super Admin, no self role change |
 | Employees | `employees/tests/test_employees.py` | HR CRUD, uniqueness, reporting cycles, exit rules, **employee isolation**, **manager limited to team**, confidential-field filtering, self-service limits, private photo upload/validation |
 | Attendance | `attendance/tests/test_attendance.py` | Check-in/out, conflicts, late and half-day only when configured, company time zone, disabled self attendance, scoping, HR corrections (audited, not on self), daily status |
@@ -103,6 +105,7 @@ The flow tests create uniquely named `e2e-*` / `ui-*@example.test` employees and
 | Backend | `apps/organization/tests/test_policies.py` | policy visibility per role (drafts hidden, 404 by id), search + category filter, only `policies.manage` can change, validation, case-insensitive unique titles, audit without policy text, break-allowance validation and the over-allowance figure |
 | Frontend | `app/(app)/policies/policies.test.tsx`, `components/attendance/WorkSessionCard.test.tsx` | employee view (rules from Settings, no editing), HR publishing with server validation errors, break allowance hint |
 | Backend | `apps/attendance/tests/test_attendance_rules.py` | geofence (5 / 19 / 19.99 m allowed, boundary rule, 21 / 100 m refused, forged flags, missing / imprecise / impossible coordinates, no workplace = rule off, coordinates never returned), geofence exit (jitter ignored, single audited check-out, permission denied recorded not treated as leaving, not during breaks), WFH (pending / rejected / expired / another person's approval refused, approved WFH check-in without location, decision rules, scope, notifications + email), break allowance (15+20+25=60 then refused, running break closed at the limit, late end capped, refresh, logout, end after auto-close, auto check-out during a break), inactivity (activity resets, 29:59 vs 30:00, single check-out across heartbeat / refresh / scheduled job, lost connection, no backdating, manual action after overdue inactivity), overtime (each declaration rule, own open tasks only, request → approve → start → end with audit trail, rejection, 30-minute auto-stop and no silent restart, approval-off mode, expiry, offline start needs approval), SMTP failure logged without secrets and the action still succeeds |
+| Backend | `apps/attendance/tests/test_overtime_day_end.py` | forgotten overtime closed at 23:59 company time: normal end unchanged, not before the cutoff, late runs and days of downtime record the same end, no scheduler, repeated and parallel jobs close once, no start after the cutoff, next day not blocked, audit + HR / Admin notification, time zones and clock change, inactivity limit on, offline end synchronised after midnight, payroll unaffected |
 | | `apps/core/tests/test_backups_and_settings.py` | backup retention, zip verification, unsafe archive paths, damaged / incomplete sets refused, failed backup reported and cleaned up, a real pg_dump backup verified and restored; production / staging settings guards |
 | Frontend | `components/attendance/WorkSessionCard.test.tsx` (shared provider), `lib/activity.test.ts`, `components/layout/ThemeToggle.test.tsx` | header + card actions per state, break used / remaining and "Break unavailable", overtime declaration validation and payload, approved overtime start, geofenced check-in (outside disabled with distance, inside sends raw coordinates only, permission blocked), WFH check-in without location, automatic check-out notice, activity tracker privacy and jitter rules, geofence display rule, theme persistence and no-flash boot script |
 | E2E | `ui/attendance-rules.spec.ts` | geofence with simulated GPS (outside disabled, forged API call refused, inside check-in, automatic check-out on leaving), WFH request → HR approval → WFH check-in, break allowance in real time, activity reports cannot fake inactivity, HR / Super Admin-only decisions, theme persistence, phone-width attendance menu |
@@ -124,7 +127,51 @@ The flow tests create uniquely named `e2e-*` / `ui-*@example.test` employees and
 
 New E2E flows create their own uniquely named employees through the HR API, so they can run any number of times per day.
 
-## Latest results (2026-12-24, release 5: PWA, browser push, department search, peer task requests)
+## Latest run: task monitoring and reassignment (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 632 passed, run in two parallel parts; `ruff` clean; no missing migrations |
+| Frontend Vitest | 293 passed (39 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 98 passed (30 api + 68 ui), no 5xx answers |
+| Migrations | tasks 0006 and notifications 0009 rolled back and applied again on a filled test database; every other table unchanged |
+
+Rolling back tasks 0006 deletes the reassignment records; the audit log keeps them.
+
+## Earlier run: fair scores and employee exit (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 611 passed, run in two parallel parts; `ruff` clean; no missing migrations |
+| Frontend Vitest | 283 passed (38 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 97 passed (30 api + 67 ui), no 5xx answers. The two push tests need `VAPID_*` keys on the test server: they failed in the first run without keys and passed when repeated with throwaway keys |
+| Migrations on a copy of the local database | applied, rolled back (tasks 0005, organization 0008) and applied again; accounts, attendance and tasks unchanged |
+
+New: `apps/performance/tests/test_integrity.py`, exit tests in `apps/employees/tests/test_employees.py`, two flows in `tests/e2e/ui/performance.spec.ts`.
+
+## Earlier run: task assignment and remembered devices (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 599 passed, run in two parallel parts |
+| Frontend Vitest | 281 passed (38 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 95 passed (30 api + 65 ui), no 5xx answers from the backend |
+
+## Latest results (2026-12-26, performance, monthly reports, badges, streaks, theme per account)
+
+| Suite | Result |
+|---|---|
+| Backend pytest (PostgreSQL) | 538 passed |
+| Frontend Vitest | 274 passed (36 files); `tsc` clean; `next build` OK |
+| Playwright e2e | 91 passed (api + ui), no 5xx answers from the backend |
+
+New files: `apps/performance/tests`, `apps/tasks/tests/test_task_timing.py`, `apps/accounts/tests/test_theme.py`, `components/performance/performance.test.tsx`, `components/layout/ThemeSync.test.tsx`, `tests/e2e/api/performance.spec.ts`, `tests/e2e/ui/performance.spec.ts`. Set `SHOTS=<folder>` to save screenshots of the new screens.
+
+Task monitoring and reassignment (2026-12-26): `apps/tasks/tests/test_monitoring.py`, `components/tasks/TaskTable.test.tsx`, `components/tasks/TaskDetailModal.test.tsx`, `tests/e2e/ui/task-monitoring.spec.ts`.
+
+Task assignment and devices (2026-12-26): `apps/tasks/tests/test_assignment.py`, `apps/accounts/tests/test_devices.py`, `components/tasks/AssignTaskModal.test.tsx`, `components/layout/ReauthDialog.test.tsx`, `components/employees/DevicesCard.test.tsx`, `tests/e2e/ui/task-assignment.spec.ts`, `tests/e2e/ui/devices.spec.ts`.
+
+## Previous results (2026-12-24, release 5: PWA, browser push, department search, peer task requests)
 
 | Suite | Result |
 |---|---|

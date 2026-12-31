@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
-import { Field, TextField } from "@/components/ui/Field";
+import { CheckboxField, Field, TextField } from "@/components/ui/Field";
 import { Eye, EyeOff } from "@/components/ui/icons";
-import { FormError } from "@/components/ui/States";
+import { Alert, FormError } from "@/components/ui/States";
 import { useAuth } from "@/lib/auth";
 import { useAction } from "@/lib/hooks";
 
@@ -15,12 +15,18 @@ function safeNext(next: string | null) {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
 }
 
+function periodText(days: number) {
+  if (days % 365 === 0) return days === 365 ? "1 year" : `${days / 365} years`;
+  return `${days} days`;
+}
+
 function LoginForm() {
-  const { login, me, loading } = useAuth();
+  const { login, me, loading, rememberDays } = useAuth();
   const router = useRouter();
   const next = safeNext(useSearchParams().get("next"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const { run, pending, error } = useAction();
 
@@ -30,7 +36,7 @@ function LoginForm() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    const user = await run(() => login(email, password));
+    const user = await run(() => login(email, password, remember));
     if (user) router.replace(next);
   }
 
@@ -75,6 +81,21 @@ function LoginForm() {
             </div>
           )}
         </Field>
+        {rememberDays > 0 && (
+          <div className="space-y-3">
+            <CheckboxField
+              label="Remember this device"
+              hint={`Stay signed in here for up to ${periodText(rememberDays)}.`}
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
+            {remember && (
+              <Alert tone="warning">
+                Only do this on your own device. On a shared or public computer, other people could open your account. You can sign a device out under My profile.
+              </Alert>
+            )}
+          </div>
+        )}
         <div className="flex justify-end">
           <Link href="/forgot-password" className="text-sm font-medium text-primary-fixed underline-offset-4 hover:underline">
             Forgot password?

@@ -134,9 +134,16 @@ def pause_if_in_meeting(record, at):
 
 
 def _open_records(employee_ids):
+    """Today's open sessions. A forgotten check-out from an earlier day stays open until HR corrects
+    it; a meeting today must never be recorded on that day."""
     return (
         AttendanceRecord.objects.select_for_update()
-        .filter(employee_id__in=employee_ids, check_in__isnull=False, check_out__isnull=True)
+        .filter(
+            employee_id__in=employee_ids,
+            date=CompanySettings.get_solo().today(),
+            check_in__isnull=False,
+            check_out__isnull=True,
+        )
         .order_by("employee_id", "-date")
     )
 

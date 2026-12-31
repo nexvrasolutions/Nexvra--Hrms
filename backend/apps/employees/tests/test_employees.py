@@ -84,8 +84,45 @@ def test_exit_requires_exit_date_and_is_audited(org, client_for):
     assert log.changes["employment_status"] == ["ACTIVE", "EXITED"]
 
 
+def test_exit_disables_the_account_by_default_and_keeps_every_record(org, client_for, anon):
+    """Default setting. Records stay, and nothing works with the old account any more."""
+    from apps.attendance.models import AttendanceRecord
+    from apps.tasks.models import Task
+
+    bob, hr = org["bob"], client_for(org["hr"])
+
+    def sign_in():
+        body = {"email": bob.user.email, "password": "Str0ng-test-pass!"}
+        return anon.post("/api/auth/login/", body, format="json").status_code
+
+    assert sign_in() == 200
+    assert hr.get("/api/settings/").data["deactivate_user_on_exit"] is True
+    AttendanceRecord.objects.create(employee=bob, date="2025-06-02")
+    Task.objects.create(title="Old work", assigned_to=bob, status="COMPLETED", completed_at="2025-06-02T10:00Z")
+    res = hr.patch(f"/api/employees/{bob.id}/", {"employment_status": "EXITED", "exit_date": "2025-06-30"},
+                   format="json")
+    assert res.status_code == 200
+    bob.user.refresh_from_db()
+    assert not bob.user.is_active and not bob.user.permission_codes
+    assert anon.get("/api/auth/me/").status_code in (401, 403)  # the open session ended as well
+    assert sign_in() >= 400
+    assert AttendanceRecord.objects.filter(employee=bob).count() == bob.tasks.count() == 1
+    assert hr.get(f"/api/employees/{bob.id}/").data["employment_status"] == "EXITED"
+    log = AuditLog.objects.filter(action="EMPLOYEE_UPDATED").latest("id")
+    assert log.changes["is_active"] == [True, False]
+
+
+def test_nobody_records_their_own_exit(org, client_for):
+    res = client_for(org["hr"]).patch(f"/api/employees/{org['hr'].id}/",
+                                      {"employment_status": "EXITED", "exit_date": "2025-06-30"}, format="json")
+    assert res.status_code == 400 and "employment_status" in res.data["error"]["fields"]
+    org["hr"].refresh_from_db()
+    assert org["hr"].employment_status == "ACTIVE"
+
+
 def test_exit_deactivates_login_only_when_configured(org, client_for, configure):
     client = client_for(org["hr"])
+    configure(deactivate_user_on_exit=False)
     client.patch(f"/api/employees/{org['bob'].id}/", {"employment_status": "EXITED", "exit_date": "2025-06-30"},
                  format="json")
     org["bob"].user.refresh_from_db()

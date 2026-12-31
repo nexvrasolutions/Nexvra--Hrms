@@ -8,8 +8,9 @@ Who can do what:
 |---|---|---|---|---|
 | Breaks and overtime (own) | ✓ | ✓ | ✓ | ✓ |
 | View breaks, overtime and sync log of others | everyone | everyone | direct reports | — |
-| Assign, edit, remind and cancel tasks | ✓ | ✓ | — | — |
-| View tasks | all | all | own + direct reports | own |
+| Assign tasks to anybody in the company | ✓ | ✓ | ✓ | ✓ |
+| Edit, remind and cancel tasks | ✓ | ✓ | tasks they assigned | tasks they assigned |
+| View tasks | all | all | own, direct reports, assigned by them | own, assigned by them |
 | Respond to and complete own tasks | ✓ | ✓ | ✓ | ✓ |
 | Blocked at checkout by unanswered tasks | **never** | yes | yes | yes |
 | Private messages and file sharing | ✓ | ✓ | ✓ | ✓ |
@@ -60,7 +61,7 @@ The allowance is the **total** break time per working day: `CompanySettings.brea
 ```
 Check-out ─► "Overtime" ─► declaration (tasks / other reason + description + confirmation)
    ─► REQUESTED ─HR/SA approve─► APPROVED ─"Start overtime"─► ACTIVE ─"Stop overtime"─► COMPLETED
-                ─HR/SA reject──► REJECTED                     └─30 min without activity─► AUTO_STOPPED
+                ─HR/SA reject──► REJECTED                     └─11:59 PM / inactivity limit─► AUTO_STOPPED
    REQUESTED / APPROVED ─employee cancels─► CANCELLED;  an unused approval expires with its day
 ```
 
@@ -77,17 +78,25 @@ The **declaration** is required for every overtime session. The server re-checks
 - An approval is valid for its own date only.
 - With approval switched off, a valid declaration starts the session directly.
 
-**Activity.** While overtime runs, the same activity heartbeat applies. After 30 continuous minutes without activity, the server stops the session:
+**Activity.** While overtime runs, the same activity heartbeat applies. When HR has set an inactivity limit (off by default), the server stops the session after that long without activity:
 
 - `status=AUTO_STOPPED`, `end_reason=OVERTIME_INACTIVITY_TIMEOUT`;
-- end = last activity + 30 min;
+- end = last activity + the limit;
 - the event is audited and the employee is notified.
 
 The session never restarts silently. To continue, the employee submits a **new** declaration and approval, and every session has its own record.
 
+**Day end (11:59 PM).** Overtime never continues into the next calendar day, with or without an inactivity limit:
+
+- A session still running at 23:59 **company time** (`CompanySettings.timezone`; empty = `TIME_ZONE`, `Asia/Kolkata` by default) is closed at exactly 23:59: `status=AUTO_STOPPED`, `end_reason=DAY_END_CUTOFF`. The duration runs from the start to 23:59.
+- The scheduled `reconcile_attendance` does it, and so does the employee's next page load, heartbeat or action. If the server was down at midnight, the first run afterwards still records 23:59.
+- It happens once: the row is locked and only an `ACTIVE` session can be closed. It is audited (`OVERTIME_AUTO_STOPPED`, no actor), and the employee and everyone with `overtime.approve` (HR Admin, Super Admin) are notified (`OVERTIME_AUTO_STOPPED`).
+- "Stop overtime" works as before until then. Overtime cannot start between 23:59 and midnight.
+- An employee who stopped overtime **offline** before 23:59 and reconnects after it (within 24 hours) keeps the real end time: it replaces the automatic one, is audited (`replaced_automatic_end`), and HR / Admin are told about the correction.
+
 **Anti-manipulation.** Start and end times, status, approval and inactivity state are set only by the server. Extra fields in the request (e.g. `status`, `started_at`) are ignored.
 
-Overtime is still separate from normal worked time. Managers are notified when it starts and when it is completed. HR and Super Admin see all overtime; managers see their team's; employees see their own. Overtime **pay** is not part of the system.
+Overtime is still separate from normal worked time. Managers are notified when it starts and when it is completed. HR and Super Admin see all overtime; managers see their team's; employees see their own. Overtime **pay** is not part of the system: payroll never reads overtime, so HR adds any pay as a payslip adjustment, using the recorded duration.
 
 ## 2a. Office check-in geofence (owner policy: 20 metres)
 
@@ -108,7 +117,9 @@ HR sets the workplace once in **Settings → HR policies → Workplace & monitor
 - The check-out is idempotent and audited, and the employee is notified.
 - If location permission is revoked or unavailable, the server records a **monitoring problem** (`location_issue`, audited once per change) and does **not** claim the employee left.
 
-## 2b. Activity and the 30-minute inactivity rule
+## 2b. Activity and the inactivity rule (off by default)
+
+**Owner decision, 2026-12-26:** the inactivity limit is empty, so inactivity never checks anyone out and never stops overtime. A session ends with the employee's own check-out, a geofence exit or an HR correction; overtime ends when the employee ends it, or at 11:59 PM company time at the latest (section 2). A forgotten check-out stays open, without worked hours, until HR corrects the record. The rest of this section describes the rule if HR sets a limit (5 to 480 minutes) in Settings, with 30 minutes as the example.
 
 While a session or overtime is open, the browser reports activity every 2 minutes (`POST /api/attendance/heartbeat/`), and immediately when the limit is reached. The report contains **only** the number of seconds since the last meaningful interaction, plus the location in office mode.
 
@@ -176,19 +187,25 @@ On wide screens the actions sit in the top-right header. Below 1280 px they coll
 
 ## 3. Tasks
 
-HR (anyone with `tasks.manage`) assigns a task to **one** employee, identified by **either**:
+Everyone with `tasks.assign` (all four roles by default) can give tasks to any current employee, in every department. A Super Admin can take the permission away from a role under **Users & roles**; the older **Request a task** flow (the colleague's manager approves first) stays available.
 
-- the Employee ID (e.g. `EMP-1024`), or
-- the username (e.g. `@vishak`).
+**Assign tasks** dialog:
 
-The server resolves the identifier, refuses unknown, exited, inactive or self assignees, and stores the **internal employee id** as the relationship. Changing someone's username later never detaches their tasks. In the UI, HR presses **Find** first and sees who the identifier refers to before assigning.
+1. Type a name, Employee ID or department and choose the employee (mouse, or arrow keys and Enter). The server searches all departments and returns at most 20 people.
+2. Fill in one or more tasks, each with its own title, description, category, complexity, priority, start and deadline. **Add task** adds a row, **Remove** deletes one (25 at most).
+3. **Assign all** saves everything in one database transaction. If one task is wrong, nothing is saved and the wrong rows are marked.
+4. Continue with **Same tasks, another employee** or **Assign another employee**. Somebody already chosen in this dialog can't be chosen again.
+
+A task with the same title and deadline as a task that is still open for that employee is refused, so a double click or a retry never creates it twice. The employee gets one notification per batch. The relationship is stored as the **internal employee id**; exited, inactive or self assignees are refused.
+
+Only HR and the employee's own manager can make a task block the check-out (`requires_response`). A colleague who assigned a task sees its progress and responses, but not the recorded working time or the quality review. **Show history** in the task lists who did what and when.
 
 | Field | Notes |
 |---|---|
-| title, description, priority (LOW/MEDIUM/HIGH/URGENT), due date | Editable by HR while the task is open |
-| assigned_by, assigned_to | Set by the server; can't be changed by any edit |
-| status | `PENDING → IN_PROGRESS → COMPLETED`, or `CANCELLED` (by HR). **OVERDUE** is derived: an open task whose due date has passed (`display_status`). It is always correct, so no background job is needed. |
-| requires_response | When true (the default), the employee must respond before they can check out |
+| title, description, priority (LOW/MEDIUM/HIGH/URGENT), due date | Editable by HR, or by the person who assigned it, while the task is open |
+| assigned_by, assigned_to | Set by the server; can't be changed by an edit. **Reassign** changes the employee, see below |
+| status | `PENDING → IN_PROGRESS → COMPLETED`, or `CANCELLED` (by HR). **OVERDUE** is derived: an open task whose due date has passed (`display_status`). It is always correct, so no background job is needed. **PAUSED** is derived too: started, and the timer is not running. Tasks without recorded work time never show it. |
+| requires_response | When true (the default for HR and the employee's manager), the employee must respond before they can check out |
 | acknowledged_at, response, responded_at, completed_at, cancelled_at | Timestamps of each step. The full response history is kept in `TaskResponse`. |
 
 The employee can:
@@ -199,9 +216,21 @@ The employee can:
 
 The employee can't edit, reassign or cancel a task. HR can't respond on the employee's behalf.
 
+### Reassigning a task
+
+Super Admin and HR can give any open task to another employee; a manager only a task of their own team, to somebody in their own team. The server checks this again for every request. A reason is required, and a new deadline when the old one has passed.
+
+- The new employee starts at **Pending**. Work time, answers and history recorded before stay with the earlier employee and are never moved.
+- Both employees get a notification with the reason. The earlier employee can no longer open the task.
+- The task stays in the task history of both employees. If somebody else changed the task in the meantime, the request is refused and nothing changes.
+
+### Following tasks
+
+**All tasks** and **Team tasks** have filters for text, assigner, employee, department, status, priority and dates (assigned, deadline, completed), and totals per department or employee. A task shows every work period, why it stopped (also check-out and the end of the day), and all reassignments. An employee's performance page has the full task history for any dates.
+
 Notifications:
 
-- task assigned: "@vishak, HR assigned you a new task", with the Employee ID in the message;
+- task assigned: "@vishak, HR assigned you a new task" (a colleague is named by @username), with the Employee ID in the message;
 - reminder (sent by HR);
 - response and completion (to whoever assigned the task);
 - cancellation (to the employee).

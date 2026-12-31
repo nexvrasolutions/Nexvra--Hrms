@@ -47,6 +47,7 @@ PERMISSIONS = {
     "tasks.view_team": "View tasks assigned to direct reports",
     "tasks.view_all": "View all tasks",
     "tasks.manage": "Assign, edit, remind and cancel tasks",
+    "tasks.assign": "Assign tasks directly to any employee, in every department",
     "tasks.assign_peer": "Request a task for a colleague in the same department",
     "tasks.approve_team": "Approve or reject task requests for direct reports",
     "messages.use": "Send and receive private messages and files",
@@ -55,6 +56,9 @@ PERMISSIONS = {
     "overtime.approve": "Approve or reject overtime requests",
     "meetings.manage": "Schedule, start and end company meetings (pauses working time)",
     "resume.approve": "Approve or reject Resume Work requests after an automatic check-out",
+    "performance.view_team": "View performance of direct reports and headed departments",
+    "performance.view_all": "View performance of every employee",
+    "performance.manage": "Edit badge criteria and recalculate monthly performance reports",
 }
 
 _EMPLOYEE = {
@@ -66,6 +70,8 @@ _EMPLOYEE = {
     # Colleague autocomplete (own department only) and peer task requests.
     "employees.view_department",
     "tasks.assign_peer",
+    # Direct assignment to any employee.
+    "tasks.assign",
 }
 _MANAGER = _EMPLOYEE | {
     "employees.view_team",
@@ -76,6 +82,7 @@ _MANAGER = _EMPLOYEE | {
     "leave.approve_team",
     "reports.view_team",
     "tasks.view_team",
+    "performance.view_team",
 }
 _HR = _MANAGER | {
     "employees.view_all",
@@ -102,6 +109,7 @@ _HR = _MANAGER | {
     "overtime.approve",
     "meetings.manage",
     "resume.approve",
+    "performance.view_all",
 }
 
 # code: (name, level, default permissions)

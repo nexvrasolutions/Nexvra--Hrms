@@ -108,3 +108,51 @@ def search_result(employee):
         "has_photo": bool(employee.photo),
         "photo_version": employee.photo_version,
     }
+
+
+def search_assignees(viewer, query, limit=MAX_RESULTS, *, team_only=False, for_history=False):
+    """Everyone who can be given a task, in every department (callers hold `tasks.assign` or
+    `tasks.manage`). Matches name, @username, Employee ID and department; every word must match.
+
+    A single letter only looks at names: "a" should list people called A..., not everybody whose
+    Employee ID or department contains the letter. Name matches always come first.
+
+    `team_only`: direct reports of the viewer. `for_history`: whose tasks to look at, so people who
+    left and the viewer are included.
+    """
+    terms = (query or "").strip().lstrip("@").split()
+    if not terms:
+        return []
+    matches = Q()
+    for term in terms:
+        if len(term) == 1 and term.isalpha():
+            matches &= (
+                Q(user__first_name__icontains=term) | Q(user__last_name__icontains=term)
+            )
+        else:
+            matches &= _identity_filter([term]) | Q(department__name__icontains=term)
+    people = Employee.objects.select_related("user", "department", "designation", "manager").filter(matches)
+    if not for_history:
+        people = people.filter(employment_status__in=ACTIVE_STATUSES, user__is_active=True).exclude(user=viewer)
+    if team_only:
+        people = people.filter(Q(manager__user=viewer) | (Q(user=viewer) if for_history else Q()))
+    return list(
+        people
+        .annotate(_rank=_name_rank(terms))
+        .order_by("_rank", "user__first_name", "user__last_name", "employee_code")[: min(limit, MAX_RESULTS)]
+    )
+
+
+def _name_rank(terms):
+    starts, contains = Q(), Q()
+    for term in terms:
+        starts |= (
+            Q(user__first_name__istartswith=term)
+            | Q(user__last_name__istartswith=term)
+            | Q(user__username__istartswith=term)
+            | Q(employee_code__iexact=term)
+        )
+        contains |= _identity_filter([term])
+    return Case(
+        When(starts, then=Value(0)), When(contains, then=Value(1)), default=Value(2), output_field=IntegerField()
+    )

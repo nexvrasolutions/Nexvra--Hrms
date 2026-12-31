@@ -35,7 +35,7 @@ src/components/ui/       Button, Field controls, Card/Badge/StatCard, Table/Pagi
 src/components/layout/   AppShell (auth guard, forced password change, permission-driven navigation)
 src/components/attendance/  WorkSessionCard (check-in/out, breaks, overtime, checkout task popup, recovery)
 src/components/connection/  ConnectionIndicator (ONLINE / OFFLINE / SYNCING / SYNCED / SYNC ERROR)
-src/components/tasks/, leave/  AssignTaskModal (lookup by Employee ID or @username), leave lock + balance
+src/components/tasks/, leave/  AssignTaskModal (autocomplete, several tasks at once), leave lock + balance
 src/lib/                 api client, auth context, useResource/useAction hooks, formatting, nav config,
                          worksession.ts (timer maths), offline.ts (per-user sync queue), connection.tsx
 ```
@@ -53,7 +53,7 @@ src/lib/                 api client, auth context, useResource/useAction hooks, 
 - `src/lib/api.ts` is a typed fetch wrapper. It sends `credentials: "include"` and the `X-CSRFToken` header, and normalises the error envelope.
 - `src/lib/auth.tsx` provides `useAuth()` (current user, role, permissions, login/logout) and `<Can perm="...">` for display-only gating. It reads `GET /api/auth/session/`, which always returns 200, so a logged-out visitor isn't a console error.
 - `src/middleware.ts` redirects to `/login` when there's no session cookie. This is a UX convenience only; the backend still enforces everything.
-- **Session lifetime** (`SESSION_COOKIE_AGE`, 8 h) is an *idle* limit: `apps.core.middleware.SlidingSessionMiddleware` restarts it on real use, at most once per `SESSION_RENEW_SECONDS` (5 min). Background polls (notification badge, work-session state, unread counters) do not count. Until 2026-10-09 the 8 hours ran from sign-in, so staff were signed out around 5–6 PM while still working; their browser stopped reporting activity and the 30-minute inactivity rule checked them out ("automatic check-out at 6 PM").
+- **Session lifetime** (`SESSION_COOKIE_AGE`, default 30 days) is an *idle* limit: `apps.core.middleware.SlidingSessionMiddleware` restarts it on real use, at most once per `SESSION_RENEW_SECONDS` (5 min). Background polls (notification badge, work-session state, unread counters) do not count. Until 2026-10-09 the 8 hours ran from sign-in, so staff were signed out around 5–6 PM while still working; their browser stopped reporting activity and the 30-minute inactivity rule checked them out ("automatic check-out at 6 PM"). `check --deploy` warns (`nexvra.W004`) when the limit is under 8 hours. The 30-minute attendance inactivity rule only checks the work session out; the user stays signed in. In the browser, a 401 is confirmed with `GET /api/auth/session/` before the user is sent to `/login`, a server failure never signs anyone out, and signing out succeeds only when the server has ended the session.
 - **Time zone:** `TIME_ZONE` defaults to `Asia/Kolkata` (IST) with `USE_TZ` (timezone-aware storage). The attendance day, the daily break allowance and other daily rules follow the Indian calendar day. The frontend shows every date and time in IST with a 12-hour clock (`src/lib/format.ts`: 9:00 AM, 12:00 PM noon, 12:00 AM midnight), whatever the browser's timezone; times are entered with a 12-hour picker (`TimeField12`). Server-written texts (notifications) use the same format (`apps/core/timefmt.py`).
 - **Profile photos** are visible to every signed-in colleague (directory, messages, groups) for current employees; the rest of the employee record keeps its scope, and documents and attachments stay private. Avatars fall back to initials while loading, without a photo, or when an image cannot be loaded.
 - `src/components/brand/NexvraLogo.tsx` is the **only** place the logo is rendered: `/brand/nexvra-logo.svg`, unmodified. Its built-in black background means it's placed only on dark surfaces.
@@ -85,6 +85,7 @@ apps/<app>/
 | `payroll` | `PayComponent`, `SalaryStructure(+Item)`, `PayrollRun`, `Payslip(+Item)` |
 | `documents` | `EmployeeDocument`, private storage, streaming download |
 | `tasks` | `Task`, `TaskResponse`, assignment by Employee ID or @username, checkout-blocking rule (`rules.py`) |
+| `performance` | Dashboard, monitoring sheet, `MonthlyReport` snapshots, `BadgeCategory` / `BadgeAward`, streaks, PDF / Excel. Reads the other apps, never writes to them. See [performance.md](performance.md) |
 | `messaging` | `Conversation`, `Message`, `MessageAttachment`, people directory, participant-only access, private attachment storage |
 | `notifications` | `Notification` + `notify()` service |
 | `audit` | `AuditLog` + `audit.record()` service |
@@ -107,6 +108,7 @@ Principles:
 - **Strategy:** Django session authentication with an HttpOnly, SameSite=Lax cookie, plus CSRF double-submit (`csrftoken` cookie + `X-CSRFToken` header). This was chosen over JWT for a first-party browser app because it allows server-side revocation (logout, deactivation), keeps tokens away from JS, and needs no custom token storage.
 - Login with email + password (case-insensitive email). Passwords are hashed with Django's PBKDF2 hasher.
 - Session key is rotated on login. Logout flushes the session.
+- Every sign-in is a listed device that can be ended on the server; "Remember this device" and the password check before sensitive changes are described in [remember-device.md](remember-device.md).
 - Inactive users can't log in, and their existing sessions stop resolving (`ModelBackend.get_user` checks `is_active`).
 - Throttling: `login` and `password_reset` scopes (rates configurable through env).
 - Password reset: Django `PasswordResetTokenGenerator` (signed, single-use, expires after `PASSWORD_RESET_TIMEOUT`). The request endpoint always returns 200 so emails can't be enumerated.
@@ -129,7 +131,8 @@ Principles:
 | Payroll | `payroll.view_own`, `payroll.view_all`, `payroll.manage` |
 | Documents | `documents.view_own`, `documents.view_all`, `documents.manage` |
 | Reports | `reports.view_team`, `reports.view_all` |
-| Tasks | `tasks.view_team`, `tasks.view_all`, `tasks.manage` |
+| Tasks | `tasks.view_team`, `tasks.view_all`, `tasks.manage`, `tasks.assign` (give a task to any employee; all four roles by default), `tasks.assign_peer`, `tasks.approve_team` |
+| Performance | `performance.view_team`, `performance.view_all`, `performance.manage` |
 | Attendance approvals | `wfh.approve`, `overtime.approve`, `resume.approve` |
 | Meetings | `meetings.manage` |
 | Messages | `messages.use` |
@@ -140,9 +143,9 @@ Principles:
 | Role (level) | Permissions |
 |---|---|
 | EMPLOYEE (10) | `attendance.self`, `leave.apply`, `payroll.view_own`, `documents.view_own`, `messages.use` |
-| MANAGER (20) | EMPLOYEE + `employees.view_team`, `attendance.view_team`, `leave.view_team`, `leave.approve_team`, `reports.view_team`, `tasks.view_team` |
-| HR_ADMIN (50) | MANAGER + `employees.view_all`, `employees.manage`, `attendance.view_all`, `attendance.manage`, `leave.view_all`, `leave.approve_all`, `leave.manage_types`, `leave.manage_balances`, `holidays.manage`, `departments.manage`, `designations.manage`, `payroll.view_all`, `payroll.manage`, `documents.view_all`, `documents.manage`, `reports.view_all`, `settings.manage`, `tasks.view_all`, `tasks.manage`, `policies.manage`, `wfh.approve`, `overtime.approve`, `meetings.manage`, `resume.approve` |
-| SUPER_ADMIN (100) | Everything, including `company.manage`, `users.*`, `roles.*`, `audit.view` |
+| MANAGER (20) | EMPLOYEE + `employees.view_team`, `attendance.view_team`, `leave.view_team`, `leave.approve_team`, `reports.view_team`, `tasks.view_team`, `performance.view_team` |
+| HR_ADMIN (50) | MANAGER + `employees.view_all`, `employees.manage`, `attendance.view_all`, `attendance.manage`, `leave.view_all`, `leave.approve_all`, `leave.manage_types`, `leave.manage_balances`, `holidays.manage`, `departments.manage`, `designations.manage`, `payroll.view_all`, `payroll.manage`, `documents.view_all`, `documents.manage`, `reports.view_all`, `settings.manage`, `tasks.view_all`, `tasks.manage`, `policies.manage`, `wfh.approve`, `overtime.approve`, `meetings.manage`, `resume.approve`, `performance.view_all` |
+| SUPER_ADMIN (100) | Everything, including `performance.manage`, `company.manage`, `users.*`, `roles.*`, `audit.view` |
 
 **Enforcement layers:**
 1. `HasPermission`: a DRF permission class. Views declare `required_permissions` per action. A missing permission returns 403.

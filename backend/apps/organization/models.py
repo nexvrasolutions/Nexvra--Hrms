@@ -91,8 +91,8 @@ class CompanySettings(SingletonModel):
         help_text="Location readings less precise than this are not accepted for office check-in.",
     )
     inactivity_timeout_minutes = models.PositiveSmallIntegerField(
-        null=True, blank=True, default=30, validators=[MinValueValidator(5), MaxValueValidator(480)],
-        help_text="Automatic check-out / overtime stop after this much inactivity (owner policy: 30). Empty = off.",
+        null=True, blank=True, default=None, validators=[MinValueValidator(5), MaxValueValidator(480)],
+        help_text="Automatic check-out / overtime stop after this much inactivity. Empty = off (owner policy).",
     )
     overtime_requires_approval = models.BooleanField(
         default=True, help_text="Overtime requests must be approved by HR or a Super Admin before they can start."
@@ -104,7 +104,7 @@ class CompanySettings(SingletonModel):
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(12)]
     )
     employee_document_upload_enabled = models.BooleanField(default=False)
-    deactivate_user_on_exit = models.BooleanField(default=False)
+    deactivate_user_on_exit = models.BooleanField(default=True, help_text="Recommended: disable the sign-in on exit.")
     max_upload_size_mb = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(50)]
     )

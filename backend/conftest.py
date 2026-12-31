@@ -3,6 +3,7 @@ import itertools
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Role, User
@@ -31,6 +32,12 @@ def _rbac_seeded(request):
         sync_rbac(Permission, Role)
     if not Company.objects.filter(pk=1).exclude(name="").exists():
         Company.objects.update_or_create(pk=1, defaults={"name": "Nexvra Solutions"})
+    from apps.performance.badges import INITIAL
+    from apps.performance.models import BadgeCategory
+
+    if not BadgeCategory.objects.exists():
+        for code, name, description, criteria in INITIAL:
+            BadgeCategory.objects.create(code=code, name=name, description=description, criteria=criteria)
 
 
 @pytest.fixture(autouse=True)
@@ -114,6 +121,10 @@ def client_for():
         user = who.user if isinstance(who, Employee) else who
         client = APIClient()
         client.force_login(user)
+        # As after a password sign-in: sensitive administration is allowed (tested separately).
+        session = client.session
+        session["_auth_at"] = int(timezone.now().timestamp())
+        session.save()
         return client
 
     return _client

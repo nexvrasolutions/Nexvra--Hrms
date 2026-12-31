@@ -13,19 +13,20 @@ test.describe.serial("employee work session with an HR task", () => {
     await hr.dispose();
   });
 
-  test("HR assigns a task by Employee ID through the UI", async ({ page }) => {
+  test("HR finds the employee by Employee ID and assigns a task through the UI", async ({ page }) => {
     await uiLoginToDashboard(page, DEMO.hr);
     await nav(page).getByRole("link", { name: "Tasks" }).click();
-    await page.getByRole("button", { name: "Assign task" }).click();
-    const dialog = page.getByRole("dialog", { name: "Assign a task" });
-    await dialog.getByRole("textbox", { name: /Employee ID/ }).fill(person.employeeCode);
-    await dialog.getByRole("button", { name: "Find" }).click();
-    await expect(dialog.getByTestId("assignee-confirmation")).toContainText(`@${person.username}`);
+    await page.getByRole("button", { name: "Assign tasks" }).click();
+    const dialog = page.getByRole("dialog", { name: "Assign tasks" });
+    await dialog.getByRole("combobox", { name: "Employee" }).fill(person.employeeCode);
+    await dialog.getByRole("option", { name: new RegExp(person.employeeCode) }).click();
+    await expect(dialog.getByTestId("assignee")).toContainText(person.fullName);
     await dialog.getByLabel(/^Title/).fill(taskTitle);
     await dialog.getByLabel(/^Description/).fill("Please correct the phone numbers.");
-    await dialog.getByRole("button", { name: "Assign task" }).click();
-    await expectToast(page, /Task assigned to/);
-    await expect(page.getByRole("dialog", { name: taskTitle })).toBeVisible();
+    await dialog.getByRole("button", { name: "Assign all" }).click();
+    await expect(dialog.getByTestId("assigned-batch")).toContainText(taskTitle);
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("button", { name: taskTitle })).toBeVisible();
   });
 
   test("employee: notification, check in, break, back to work, task, checkout", async ({ page }) => {

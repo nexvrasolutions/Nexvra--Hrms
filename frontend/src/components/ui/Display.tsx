@@ -92,6 +92,7 @@ const STATUS_TONES: Record<string, Tone> = {
   USED: "neutral",
   EXPIRED: "neutral",
   IN_PROGRESS: "blue",
+  PAUSED: "neutral",
   COMPLETED: "green",
   OVERDUE: "red",
   DRAFT: "amber",

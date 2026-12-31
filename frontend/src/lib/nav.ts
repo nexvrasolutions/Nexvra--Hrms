@@ -3,6 +3,7 @@ import {
   BarChart3,
   CalendarCheck,
   CalendarDays,
+  ClipboardCheck,
   FolderShared,
   Gavel,
   Groups,
@@ -59,6 +60,7 @@ export const NAV: NavSection[] = [
     title: "Management",
     items: [
       { href: "/employees", label: "Employees", icon: Users, perms: ["employees.view_team", "employees.view_all"] },
+      { href: "/performance", label: "Performance", icon: ClipboardCheck, perms: ["performance.view_team", "performance.view_all"] },
       { href: "/payroll", label: "Payroll", icon: Wallet, perms: ["payroll.view_all", "payroll.manage"] },
       { href: "/reports", label: "Reports", icon: BarChart3, perms: ["reports.view_team", "reports.view_all"] },
     ],

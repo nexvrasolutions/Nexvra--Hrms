@@ -20,6 +20,7 @@ api_patterns = [
     path("messages/", include("apps.messaging.urls")),
     path("audit-logs/", include("apps.audit.urls")),
     path("security/", include("apps.security.urls")),
+    path("performance/", include("apps.performance.urls")),
     path("", include("apps.reports.urls")),
 ]
 if settings.DEBUG:

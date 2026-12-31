@@ -1,8 +1,9 @@
 "use client";
 
-import { Pencil, Plus, ShieldCheck } from "@/components/ui/icons";
+import { Monitor, Pencil, Plus, ShieldCheck } from "@/components/ui/icons";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { DeviceList } from "@/components/employees/DevicesCard";
 import { RequirePermission } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card, CardHeader, PageHeader } from "@/components/ui/Display";
@@ -27,6 +28,7 @@ function UsersTab() {
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<UserAccount | "new" | null>(null);
   const [form, setForm] = useState({ email: "", username: "", first_name: "", last_name: "", role: "EMPLOYEE", is_active: true, password: "" });
+  const [devicesOf, setDevicesOf] = useState<UserAccount | null>(null);
   const save = useAction();
   const roles = useResource<Role[]>("/api/roles/");
   const { data, error, loading, reload } = useResource<Paginated<UserAccount>>("/api/users/", { search, role__code: role, page, page_size: PAGE_SIZE });
@@ -125,6 +127,9 @@ function UsersTab() {
                   <Td>{fmtDateTime(u.last_login)}</Td>
                   {manage && (
                     <Td className="text-right">
+                      <button onClick={() => setDevicesOf(u)} className="rounded-md p-1.5 text-on-surface-variant hover:bg-surface-container-high hover:text-primary" aria-label={`Devices of ${u.email}`}>
+                        <Monitor className="h-4 w-4" />
+                      </button>
                       <button onClick={() => open(u)} className="rounded-md p-1.5 text-on-surface-variant hover:bg-surface-container-high hover:text-primary" aria-label={`Edit ${u.email}`}>
                         <Pencil className="h-4 w-4" />
                       </button>
@@ -137,6 +142,15 @@ function UsersTab() {
           <Pagination page={page} pageSize={PAGE_SIZE} count={data.count} onPage={setPage} />
         </>
       )}
+      <Modal
+        open={!!devicesOf}
+        size="lg"
+        title={`Signed-in devices: ${devicesOf?.full_name || devicesOf?.email}`}
+        description="Signing a device out ends it at once and is recorded in the audit log."
+        onClose={() => setDevicesOf(null)}
+      >
+        {devicesOf && <DeviceList path={`/api/users/${devicesOf.id}/devices/`} />}
+      </Modal>
       <Modal
         open={!!editing}
         title={editing === "new" ? "Add user" : "Edit user"}

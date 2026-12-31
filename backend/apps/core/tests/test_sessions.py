@@ -29,8 +29,9 @@ def freeze(moment):
 
 
 @pytest.fixture
-def real_session_age(settings):
-    """Production values (the suite otherwise uses a very long session)."""
+def real_session_age(settings, configure):
+    """An 8-hour session and the 30-minute inactivity rule, as when the 6 PM bug was found."""
+    configure(inactivity_timeout_minutes=30)
     settings.SESSION_COOKIE_AGE = 8 * 60 * 60
     settings.SESSION_RENEW_SECONDS = 5 * 60
     settings.TIME_ZONE = "Asia/Kolkata"

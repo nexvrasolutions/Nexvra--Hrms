@@ -63,9 +63,20 @@ The second release (2026-10-02) added work sessions, tasks and messaging; the th
 - Playwright critical flows (once the UI exists)
 - Docs: README, setup, architecture, database, API, testing
 
+## ADDED 2026-12-26 (performance, see performance.md)
+- Performance dashboard, individual monitoring sheet, monthly reports with PDF / Excel, badges with editable criteria, attendance streak
+- Task categories, complexity, start / pause / resume timing and quality review
+- Theme (light / dark / system) saved per account
+
+## ADDED 2026-12-26 (task assignment and devices)
+
+- Direct task assignment between employees of all departments, employee autocomplete, several tasks at once (see work-sessions-tasks-messaging.md §3)
+- "Remember this device", list of signed-in devices, password again before sensitive changes (see remember-device.md)
+
 ## ADDED IN RELEASE 3 (implemented 2026-10-03, owner requirements)
 - Office check-in geofence (20 m, server-verified) with automatic check-out on leaving the area
-- 30-minute inactivity check-out and overtime auto-stop (privacy-safe activity heartbeat + server reconciliation)
+- Overtime still running at 23:59 company time is closed automatically; HR / Admin are notified
+- Optional inactivity check-out and overtime auto-stop, off by default since 2026-12-26 (privacy-safe activity heartbeat + server reconciliation)
 - Work-from-home requests with HR / Super Admin approval and WFH check-in
 - Overtime declaration (tasks or other reason, confirmation) with HR approval
 - 60-minute total daily break allowance, enforced by the server
