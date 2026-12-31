@@ -51,3 +51,6 @@ Thumbs.db
 .vscode/
 *.swp
 *.log
+
+# --- Stray root lockfile (npm run outside frontend/; the root has no package.json) ---
+/package-lock.json
